@@ -1,0 +1,12 @@
+# Build output
+zek-root.zip
+
+# Engine project state
+engine-source/.gradle/
+engine-source/build/
+engine-source/.kotlin/
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+*.swp

@@ -1,0 +1,15 @@
+#!/system/bin/sh
+#
+# zek - rooted Android backup CLI. Entry point: resolve the library directory
+# next to this script, source every module in order, then dispatch.
+#
+set -eu
+
+ZK_SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+ZK_LIB_DIR=${ZK_LIB_DIR:-$ZK_SCRIPT_DIR/../lib}
+
+for zek_lib in core packages metadata keystore archive backup restore special trace maintenance reports cli; do
+  . "$ZK_LIB_DIR/$zek_lib.sh"
+done
+
+zek_main "$@"

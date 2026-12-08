@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:allowBackup="false"
+        android:label="Zek Engine"
+        android:supportsRtl="false">
+        <receiver
+            android:name="com.zek.backup.engine.cli.HeadlessInstallReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.zek.backup.engine.ACTION_INSTALL_APKS" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="com.zek.backup.engine.cli.HeadlessInstallerService"
+            android:exported="true" />
+    </application>
+</manifest>
