@@ -118,6 +118,14 @@ def list_packages(serial, user='0', system=False, refresh=False):
         else:
             tok = line.split()
             pkgs.append({'package': tok[0], 'apk': '', 'system': tok[-1] == '[system]'})
+    # a truncated `zek list` (device busy) must not poison the cache: keep the old list
+    if len(pkgs) < 20 and p.exists():
+        try:
+            old = json.loads(p.read_text())
+            if len(old) > len(pkgs):
+                return old
+        except Exception:
+            pass
     p.write_text(json.dumps(pkgs))
     return pkgs
 
@@ -466,6 +474,13 @@ def pull_snapshot_to_pc(serial, pkg, snap='', log=None):
     r = adb('pull', remote, str(dest), timeout=1800, serial=serial)
     if r.returncode != 0 and r.stderr:
         raise RuntimeError(r.stderr.strip()[:300])
+    # zek 0.5 stores metadata as a sibling <snapshot>.properties — fetch it into the
+    # pulled dir as backup.properties so tools (posteid-tools, etc.) find it
+    snap_name = remote.rstrip('/').rsplit('/', 1)[-1]
+    props_remote = f"{remote_root}/{snap_name}.properties"
+    pr = adb('pull', props_remote, str(dest / 'backup.properties'), timeout=60, serial=serial)
+    if pr.returncode != 0 and log:
+        log('[pull] no sibling properties file (old-layout snapshot?)')
 
 # ---------------------------------------------------------------- routes: shell
 @app.get('/')
