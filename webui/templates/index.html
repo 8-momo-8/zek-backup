@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zek WebUI</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="bg"></div>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">◆</span><div><b>zek</b><small>WebUI v2</small></div></div>
+    <nav id="nav">
+      <a data-v="dashboard" class="on">⌂ Dashboard</a>
+      <a data-v="packages">▦ Packages <span class="badge" id="nav-pkg-count"></span></a>
+      <a data-v="jobs">⚙ Jobs <span class="badge" id="nav-job-count"></span></a>
+      <a data-v="special">✦ Special</a>
+      <a data-v="tools">⌁ Tools</a>
+    </nav>
+    <div class="side-foot">
+      <label>device</label>
+      <select id="devsel"></select>
+      <div class="mut small" id="devinfo"></div>
+      <div class="mut small mono" id="zekpath"></div>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div class="searchwrap"><input id="q" type="search" placeholder="Search packages, labels, snapshots…  ( / )" autocomplete="off"></div>
+      <button id="refresh" class="ghost">↻ Refresh</button>
+      <span class="spacer"></span>
+      <span id="globaljob" class="mut small"></span>
+    </header>
+    <section id="view"></section>
+  </main>
+</div>
+
+<!-- package detail drawer -->
+<div id="drawer" class="drawer hidden">
+  <div class="drawer-head">
+    <img id="d-icon" alt="">
+    <div><h2 id="d-label"></h2><div class="mut mono" id="d-pkg"></div></div>
+    <button class="x" onclick="closeDrawer()">✕</button>
+  </div>
+  <div id="d-body"></div>
+</div>
+<div id="scrim" class="scrim hidden" onclick="closeDrawer()"></div>
+
+<!-- backup modal -->
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <h3 id="m-title">Backup</h3>
+    <div id="m-body"></div>
+    <div class="modal-foot">
+      <button class="ghost" onclick="closeModal()">Cancel</button>
+      <button id="m-go">Run</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
