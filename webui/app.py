@@ -9,7 +9,7 @@ Jobs stream over SSE and persist to cache/jobs/ so history survives restarts.
 """
 from __future__ import annotations
 import glob, json, os, re, shlex, shutil, subprocess, threading, time, uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -56,7 +56,7 @@ def adb(*args, timeout=60, serial=None, check=False):
     return r
 
 def first_serial():
-    r = adb('devices', timeout=15)
+    r = adb('devices', timeout=3)
     for line in r.stdout.splitlines()[1:]:
         p = line.split()
         if len(p) >= 2 and p[1] == 'device':
@@ -99,7 +99,7 @@ def sanitize(s):
 def list_key(serial, user, system):
     return CACHE / 'packages' / f"{sanitize(serial)}_{sanitize(user)}_{'sys' if system else 'user'}.json"
 
-def list_packages(serial, user='0', system=False, refresh=False):
+def list_packages(serial, user='0', system=False, refresh=False, timeout=120):
     p = list_key(serial, user, system)
     if not refresh and p.exists() and time.time() - p.stat().st_mtime < 900:
         try: return json.loads(p.read_text())
@@ -107,7 +107,7 @@ def list_packages(serial, user='0', system=False, refresh=False):
     args = ['list']
     if user != '0': args += ['--user', user]
     if system: args.append('--system')
-    rc, out = zek_sync(serial, args, timeout=120)
+    rc, out = zek_sync(serial, args, timeout=timeout)
     pkgs = []
     for line in out.splitlines():
         line = line.strip()
@@ -298,8 +298,12 @@ def cached_icon_label(serial, pkg, user='0'):
         pass
     return None, label
 
-# warm-up pool — small on purpose: adb pulls contend for device I/O
-_warm_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='warm')
+# Independent device reads use their own bounded pool so icon warm-up cannot
+# starve package details. The UI never waits for these workers to finish.
+_detail_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='detail')
+
+# warm-up pool — parallel metadata work, bounded to avoid unbounded threads
+_warm_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix='warm')
 _warm_lock = threading.Lock()
 _warming: set[str] = set()
 
@@ -316,9 +320,9 @@ def schedule_warm(serial, pkgs, user='0'):
         _warm_pool.submit(job)
 
 # ---------------------------------------------------------------- packages detail
-def package_info(serial, pkg, user='0'):
+def package_info(serial, pkg, user='0', timeout=30):
     info = {'package': pkg, 'label': pkg}
-    r = adb('shell', f"dumpsys package --user {user} {sh_q(pkg)}", timeout=30, serial=serial)
+    r = adb('shell', f"dumpsys package --user {user} {sh_q(pkg)}", timeout=timeout, serial=serial)
     text = r.stdout
     def grab(pat):
         m = re.search(pat, text)
@@ -334,8 +338,8 @@ def package_info(serial, pkg, user='0'):
     paths = [l.strip().replace('package:', '') for l in r.stdout.splitlines() if 'base.apk' in l]
     return info
 
-def list_snapshots(serial, pkg):
-    rc, out = zek_sync(serial, ['snapshots', pkg], timeout=60)
+def list_snapshots(serial, pkg, timeout=60):
+    rc, out = zek_sync(serial, ['snapshots', pkg], timeout=timeout)
     names = [l.strip() for l in out.splitlines() if l.strip() and ' ' not in l.strip()[:1]]
     # snapshots output: one name per line (verified) — filter junk lines containing spaces at start tokens
     cleaned = []
@@ -391,61 +395,79 @@ class Job:
         self.started_at = datetime.now(timezone.utc).isoformat()
         self.save_meta()
         overall = 0
-        for step in self.steps:
-            if step[0] == 'push':
-                _, serial, pkg, snap = step
-                local = pc_path(serial, pkg, snap)
-                remote_root = f"{ZEK_BACKUP_ROOT.rstrip('/')}/{pkg}"
-                self.append(f'[push] {local} → {serial}:{remote_root}')
-                r = adb('push', str(local), remote_root, timeout=1800, serial=serial)
-                self.append((r.stdout or r.stderr or '').strip()[:300])
-                if r.returncode != 0:
-                    overall = r.returncode
-                continue
-            if step[0] == 'mirror':
-                _, serial, pkg, snap = step
-                self.append(f'[mirror] pulling {pkg}@{snap} to PC …')
-                try:
-                    pull_snapshot_to_pc(serial, pkg, snap, log=self.append)
-                    self.append('[mirror] done')
-                except Exception as e:
-                    self.append(f'[mirror] FAILED: {e}')
-                    overall = 1
-                continue
-            shell, serial = step
-            self.append('$ ' + shell)
-            cmd = [ADB] + (['-s', serial] if serial else []) + ['shell', shell]
-            try:
+        try:
+            for step in self.steps:
+                if overall != 0:
+                    break
+                if step[0] == 'push':
+                    _, serial, pkg, snap = step
+                    local = pc_path(serial, pkg, snap)
+                    remote_root = f"{ZEK_BACKUP_ROOT.rstrip('/')}/{pkg}"
+                    self.append(f'[push] {local} → {serial}:{remote_root}')
+                    r = adb('push', str(local), remote_root, timeout=600, serial=serial)
+                    self.append((r.stdout or r.stderr or '').strip()[:300])
+                    if r.returncode != 0:
+                        overall = r.returncode
+                    continue
+                if step[0] == 'mirror':
+                    _, serial, pkg, snap = step
+                    self.append(f'[mirror] pulling {pkg}@{snap} to PC …')
+                    try:
+                        pull_snapshot_to_pc(serial, pkg, snap, log=self.append)
+                        self.append('[mirror] done')
+                    except Exception as e:
+                        self.append(f'[mirror] FAILED: {e}')
+                        overall = 1
+                    continue
+                shell, serial = step
+                self.append('$ ' + shell)
+                cmd = [ADB] + (['-s', serial] if serial else []) + ['shell', shell]
                 p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
                 for line in p.stdout:
                     self.append(line.rstrip('\n'))
                 p.wait()
                 if p.returncode != 0:
                     overall = p.returncode
-            except Exception as e:
-                self.append(f'EXCEPTION: {e}')
-                overall = -2
-        self.returncode = overall
-        self.status = 'succeeded' if overall == 0 else 'failed'
-        self.finished_at = datetime.now(timezone.utc).isoformat()
-        self.save_meta()
+        except Exception as exc:
+            # Always finish the job record; otherwise stale running jobs block
+            # the UI forever after a timeout or adb failure.
+            self.append(f'EXCEPTION: {exc}')
+            overall = -2
+        finally:
+            self.returncode = overall
+            self.status = 'succeeded' if overall == 0 else 'failed'
+            self.finished_at = datetime.now(timezone.utc).isoformat()
+            self.save_meta()
 
 _jobs: dict[str, Job] = {}
 _jobs_lock = threading.Lock()
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='job')
+_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='job')
 
 def load_jobs_from_disk(limit=100):
+    interrupted_at = datetime.now(timezone.utc).isoformat()
     for mp in sorted(CACHE.glob('jobs/*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
         try:
             d = json.loads(mp.read_text())
         except Exception:
             continue
         j = Job(d.get('label', ''), [])
-        j.id = d['id']; j.status = d.get('status', 'failed'); j.returncode = d.get('exit')
+        j.id = d['id']
+        j.log_path = CACHE / 'jobs' / f"{j.id}.log"
+        j.meta_path = CACHE / 'jobs' / f"{j.id}.json"
+        j.status = d.get('status', 'failed'); j.returncode = d.get('exit')
         j.created_at = d.get('created', ''); j.started_at = d.get('started'); j.finished_at = d.get('finished')
+        interrupted = j.status in ('running', 'queued')
+        if interrupted:
+            # A previous Python process cannot resume these worker threads.
+            # Never leave the UI with a permanent spinner for an interrupted job.
+            j.status = 'failed'
+            j.returncode = -1
+            j.finished_at = interrupted_at
         lp = CACHE / 'jobs' / f"{j.id}.log"
         if lp.exists():
             j.lines = lp.read_text().splitlines()[-2000:]
+            if interrupted:
+                j.lines.append('[webui] job interrupted by server restart')
         with _jobs_lock:
             _jobs[j.id] = j
 
@@ -462,23 +484,38 @@ def pull_snapshot_to_pc(serial, pkg, snap='', log=None):
     local_root = CACHE / 'pc_backups' / sanitize(serial)
     local_root.mkdir(parents=True, exist_ok=True)
     if snap:
-        remote = f"{remote_root}/{snap}"
+        remote_snap_name = str(snap)
+        snap_name = sanitize(remote_snap_name)
+        remote = f"{remote_root}/{remote_snap_name}"
     else:
         snaps = list_snapshots(serial, pkg)
         if not snaps:
             raise RuntimeError('no snapshots on device')
-        remote = f"{remote_root}/{snaps[-1]}"
-    dest = local_root / sanitize(pkg)
-    dest.mkdir(parents=True, exist_ok=True)
-    if log: log(f'[pull] adb pull {remote} → PC mirror')
-    r = adb('pull', remote, str(dest), timeout=1800, serial=serial)
-    if r.returncode != 0 and r.stderr:
-        raise RuntimeError(r.stderr.strip()[:300])
-    # zek 0.5 stores metadata as a sibling <snapshot>.properties — fetch it into the
-    # pulled dir as backup.properties so tools (posteid-tools, etc.) find it
-    snap_name = remote.rstrip('/').rsplit('/', 1)[-1]
-    props_remote = f"{remote_root}/{snap_name}.properties"
-    pr = adb('pull', props_remote, str(dest / 'backup.properties'), timeout=60, serial=serial)
+        remote_snap_name = snaps[-1]
+        snap_name = sanitize(remote_snap_name)
+        remote = f"{remote_root}/{remote_snap_name}"
+    package_dir = local_root / sanitize(pkg)
+    snapshot_dir = package_dir / snap_name
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    props_remote = f"{remote_root}/{remote_snap_name}.properties"
+    if log:
+        log(f'[pull] pulling snapshot and metadata in parallel → {snapshot_dir}')
+    # The data directory and sibling properties are independent transfers.
+    # Run them concurrently inside the background job, never in the UI thread.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix='pc-pull') as pool:
+        data_future = pool.submit(adb, 'pull', remote, str(package_dir), timeout=600, serial=serial)
+        props_future = pool.submit(adb, 'pull', props_remote, str(snapshot_dir / 'backup.properties'), timeout=60, serial=serial)
+        r = data_future.result()
+        pr = props_future.result()
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or f'adb pull exited {r.returncode}').strip()[:300])
+    if not snapshot_dir.is_dir():
+        snapshot_dir.mkdir(parents=True, exist_ok=True)
+        for item in package_dir.iterdir():
+            if item.is_file():
+                shutil.move(str(item), str(snapshot_dir / item.name))
+    if not snapshot_dir.is_dir():
+        raise RuntimeError(f'pulled snapshot directory is missing: {snapshot_dir}')
     if pr.returncode != 0 and log:
         log('[pull] no sibling properties file (old-layout snapshot?)')
 
@@ -505,17 +542,35 @@ def api_dashboard():
     serial = request.args.get('serial') or first_serial()
     out = {'serial': serial, 'zek': '', 'packages': 0, 'snapshots': 0, 'jobs': 0}
     if serial:
-        rc, txt = zek_sync(serial, ['version'], timeout=30)
-        out['zek'] = txt.strip()
-        try: out['packages'] = len(list_packages(serial))
-        except Exception: pass
-        rc, man = zek_sync(serial, ['manifest'], timeout=120)
-        try:
-            m = json.loads(man)
-            out['snapshots'] = len(m) if isinstance(m, list) else len(m.get('snapshots', []))
-            out['manifest'] = m
-        except Exception:
-            out['manifest_out'] = man[:2000]
+        futures = {
+            'zek': _detail_pool.submit(zek_sync, serial, ['version'], 5),
+            'packages': _detail_pool.submit(list_packages, serial, '0', False, False, 5),
+            'manifest': _detail_pool.submit(zek_sync, serial, ['manifest'], 5),
+        }
+        done, pending = wait(futures.values(), timeout=6)
+        for key, future in futures.items():
+            if future not in done:
+                future.cancel()
+                continue
+            try:
+                value = future.result()
+                if key == 'zek':
+                    rc, txt = value
+                    out['zek'] = txt.strip()
+                elif key == 'packages':
+                    out['packages'] = len(value)
+                else:
+                    rc, man = value
+                    try:
+                        m = json.loads(man)
+                        out['snapshots'] = len(m) if isinstance(m, list) else len(m.get('snapshots', []))
+                        out['manifest'] = m
+                    except Exception:
+                        out['manifest_out'] = man[:2000]
+            except Exception:
+                continue
+        for future in pending:
+            future.cancel()
     with _jobs_lock:
         out['jobs'] = len(_jobs)
     return jsonify(out)
@@ -562,6 +617,11 @@ def api_warm():
 @app.get('/icon/<serial>/<pkg>.png')
 def api_icon(serial, pkg):
     user = request.args.get('user', '0')
+    if request.args.get('placeholder') == '1':
+        # Fast drawer rendering must not trigger an APK pull on the device.
+        resp = send_file(placeholder_path(serial, pkg, pkg), mimetype='image/png')
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp
     ic, label = cached_icon_label(serial, pkg, user)
     if ic:
         resp = send_file(ic, mimetype='image/png')
@@ -575,19 +635,42 @@ def api_icon(serial, pkg):
 
 @app.get('/api/device/<serial>/package/<pkg>')
 def api_package(serial, pkg):
+    if request.args.get('pc_only') == '1':
+        # PC mirrors are filesystem data. Do not block the drawer on dumpsys,
+        # snapshot enumeration, or the potentially large inspect operation.
+        return jsonify({'info': {'package': pkg, 'label': pkg}, 'snapshots': [],
+                        'pc_snapshots': pc_snapshots(serial, pkg), 'inspect': ''})
     user = request.args.get('user', '0')
+    result = {'info': {'package': pkg, 'label': pkg}, 'snapshots': [],
+              'pc_snapshots': pc_snapshots(serial, pkg), 'inspect': ''}
+    # These calls are independent. Run them concurrently and return partial
+    # details instead of serializing three slow device operations.
+    futures = {
+        'info': _detail_pool.submit(package_info, serial, pkg, user, 5),
+        'snapshots': _detail_pool.submit(list_snapshots, serial, pkg, 5),
+        'inspect': _detail_pool.submit(zek_sync, serial, ['inspect', pkg], 5),
+    }
+    done, pending = wait(futures.values(), timeout=6)
+    for key, future in futures.items():
+        if future not in done:
+            future.cancel()
+            continue
+        try:
+            value = future.result()
+            if key == 'info':
+                result['info'].update(value)
+            elif key == 'snapshots':
+                result['snapshots'] = value
+            else:
+                rc, out = value
+                result['inspect'] = out if rc == 0 else out[:1000]
+        except Exception as exc:
+            if key == 'inspect':
+                result['inspect'] = str(exc)[:1000]
     ic, label = cached_icon_label(serial, pkg, user)
-    if not label:
-        schedule_warm(serial, [pkg], user)
-        label = pkg
-    info = package_info(serial, pkg, user)
-    info['label'] = label
-    snaps = []
-    try: snaps = list_snapshots(serial, pkg)
-    except Exception: pass
-    rc, insp = zek_sync(serial, ['inspect', pkg], timeout=120)
-    return jsonify({'info': info, 'snapshots': snaps, 'pc_snapshots': pc_snapshots(serial, pkg),
-                    'inspect': insp if rc == 0 else insp[:1000]})
+    if label:
+        result['info']['label'] = label
+    return jsonify(result)
 
 @app.post('/api/device/<serial>/package/<pkg>/backup')
 def api_backup(serial, pkg):
@@ -632,7 +715,7 @@ def api_restore(serial, pkg):
         local = pc_path(serial, pkg, snap)
         if not local.exists():
             return jsonify({'error': f'PC snapshot not found: {snap}'}), 400
-        steps.append((f"su 0 mkdir -p {sh_q(ZEK_BACKUP_ROOT)}/{sh_q(pkg)}", serial))
+        steps.append((f"su 0 /system/bin/mkdir -p {sh_q(ZEK_BACKUP_ROOT)}/{sh_q(pkg)}", serial))
         steps.append(('push', serial, pkg, snap))
         args2 = args[:]
         if snap and not f.get('snapshot'):

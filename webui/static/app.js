@@ -55,7 +55,7 @@ $('#devsel').onchange = e => { SERIAL = e.target.value; SEL.clear(); LABELS={}; 
 $('#refresh').onclick = () => { PKGS=[]; render(); };
 $('#q').addEventListener('input', () => { if (VIEW==='packages') renderPackages(true); });
 document.addEventListener('keydown', e => { if (e.key==='/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $('#q').focus(); }});
-$$('#nav a').forEach(a => a.onclick = () => { VIEW=a.dataset.p; $$('#nav a').forEach(x=>x.classList.toggle('on',x===a)); render(); });
+$$('#nav a').forEach(a => a.onclick = () => { VIEW=a.dataset.v || a.dataset.p; $$('#nav a').forEach(x=>x.classList.toggle('on',x===a)); render(); });
 function goto(v){ VIEW=v; $$('#nav a').forEach(x=>x.classList.toggle('on',x.dataset.v===v)); render(); }
 
 function render() {
@@ -63,30 +63,47 @@ function render() {
 }
 
 // ---------- dashboard ----------
-async function renderDashboard() {
-  const v = $('#view'); v.innerHTML = '<div class="card mut">loading…</div>';
-  if (!SERIAL) { v.innerHTML = '<div class="card"><h3>No device</h3><p class="mut">Connect a device with USB debugging, then Refresh.</p></div>'; return; }
-  const d = await api(`/api/dashboard?serial=${SERIAL}`);
-  const man = d.manifest_out || '';
-  let outdated = null;
+let dashboardController = null;
+function renderDashboard() {
+  const v = $('#view');
+  // Paint the complete shell synchronously. Device data fills these placeholders
+  // independently instead of holding the whole page behind one request.
   v.innerHTML = `
   <div class="stats">
-    <div class="stat"><div class="n">${d.packages||'—'}</div><div class="l">packages</div></div>
-    <div class="stat"><div class="n">${d.snapshots||'—'}</div><div class="l">snapshots</div></div>
-    <div class="stat"><div class="n">${d.jobs||0}</div><div class="l">jobs</div></div>
-    <div class="stat"><div class="n">${esc(d.zek||'—')}</div><div class="l">zek version</div></div>
+    <div class="stat"><div class="n" id="dash-packages">—</div><div class="l">packages</div></div>
+    <div class="stat"><div class="n" id="dash-snapshots">—</div><div class="l">snapshots</div></div>
+    <div class="stat"><div class="n" id="dash-jobs">—</div><div class="l">jobs</div></div>
+    <div class="stat"><div class="n" id="dash-zek">—</div><div class="l">zek version</div></div>
   </div>
   <div class="card"><h3>Quick actions</h3>
     <button onclick="quickRun(['doctor'])" class="ghost">doctor</button>
     <button onclick="quickRun(['outdated'])" class="ghost">outdated</button>
     <button onclick="quickRun(['housekeeping','--dry-run'])" class="ghost">housekeeping (dry-run)</button>
-    <button onclick="goto('packages')">browse packages →</button>
+    <button onclick="goto('packages')" class="ghost">browse packages →</button>
     <pre id="qout" class="mono" style="white-space:pre-wrap;margin-top:12px"></pre>
   </div>
-  <div class="card"><h3>Manifest</h3><pre class="mono" style="white-space:pre-wrap;max-height:340px;overflow:auto">${esc(man || JSON.stringify(d.manifest||{}, null, 1).slice(0,4000))}</pre></div>
-  <div class="card"><h3>Recent jobs</h3><div id="djobs" class="mono mut">…</div></div>`;
-  const j = await api('/api/jobs');
-  $('#djobs').innerHTML = j.jobs.slice(0,8).map(x=>`<div><a href="#" onclick="openJob('${x.id}');return false" style="color:var(--acc)">${x.id}</a> ${esc(x.label)} <span class="mut">${x.status}${x.exit!=null?' · exit '+x.exit:''}</span></div>`).join('') || '<span class="mut">none yet</span>';
+  <div class="card"><h3>Manifest</h3><pre id="dash-manifest" class="mono" style="white-space:pre-wrap;max-height:340px;overflow:auto">loading in background…</pre></div>
+  <div class="card"><h3>Recent jobs</h3><div id="djobs" class="mono mut">loading in background…</div></div>`;
+  if (!SERIAL) {
+    v.innerHTML = '<div class="card"><h3>No device</h3><p class="mut">Connect a device with USB debugging, then Refresh.</p></div>';
+    return;
+  }
+  if (dashboardController) dashboardController.abort();
+  dashboardController = new AbortController();
+  const opts = {signal: dashboardController.signal};
+  const setText = (selector, value) => { const el = $(selector); if (el) el.textContent = value; };
+  api(`/api/dashboard?serial=${SERIAL}`, opts).then(d => {
+    setText('#dash-packages', d.packages || '—');
+    setText('#dash-snapshots', d.snapshots || '—');
+    setText('#dash-jobs', d.jobs || 0);
+    setText('#dash-zek', d.zek || '—');
+    const manifest = d.manifest_out || JSON.stringify(d.manifest || {}, null, 1).slice(0, 4000);
+    const el = $('#dash-manifest'); if (el) el.textContent = manifest;
+  }).catch(e => { if (e.name !== 'AbortError') setText('#dash-manifest', e.message); });
+  api('/api/jobs').then(j => {
+    const el = $('#djobs');
+    if (el) el.innerHTML = j.jobs.slice(0, 8).map(x => `<div><a href="#" onclick="openJob('${x.id}');return false" style="color:var(--acc)">${x.id}</a> ${esc(x.label)} <span class="mut">${x.status}${x.exit != null ? ' · exit ' + x.exit : ''}</span></div>`).join('') || '<span class="mut">none yet</span>';
+  }).catch(e => { const el = $('#djobs'); if (el) el.textContent = e.message; });
 }
 
 async function quickRun(args, outSel='#qout') {
@@ -97,17 +114,32 @@ async function quickRun(args, outSel='#qout') {
 }
 
 // ---------- packages ----------
-async function renderPackages(keep) {
-  const v = $('#view');
-  if (!PKGS.length) v.innerHTML = '<div class="card mut">loading packages (first load resolves labels in background)…</div>';
-  if (!PKGS.length) {
-    const d = await api(`/api/packages?serial=${SERIAL}`);
-    PKGS = d.packages;
-    $('#nav-pkg-count').textContent = PKGS.length;
-    // labels for already-cached packages arrive with the list; the rest resolve lazily on scroll
-    pollMeta();
+let packagesController = null, packagesLoading = false;
+function renderPackages(keep) {
+  if (PKGS.length) {
+    drawPackages(keep);
+    return;
   }
-  drawPackages();
+  // Render the package shell immediately; the request fills it in background.
+  $('#view').innerHTML = '<div class="card"><h3>Packages</h3><p class="mut">Loading packages in background…</p><div class="grid"></div></div>';
+  if (packagesLoading) return;
+  packagesLoading = true;
+  if (packagesController) packagesController.abort();
+  packagesController = new AbortController();
+  api(`/api/packages?serial=${SERIAL}`, {signal: packagesController.signal}).then(d => {
+    PKGS = d.packages || [];
+    $('#nav-pkg-count').textContent = PKGS.length;
+    packagesLoading = false;
+    if (VIEW === 'packages') {
+      drawPackages();
+      pollMeta();
+    }
+  }).catch(e => {
+    packagesLoading = false;
+    if (e.name !== 'AbortError' && VIEW === 'packages') {
+      $('#view').innerHTML = `<div class="card err"><p>${esc(e.message)}</p></div>`;
+    }
+  });
 }
 
 let metaTimer = null, ICON_OBS = null, warmBatch = new Set(), warmDebounce = null;
@@ -211,39 +243,60 @@ function clearSel(){ SEL.clear(); drawPackages(true); }
 function toggleAllSel(){ filteredPkgs().forEach(p=>SEL.add(p.package)); drawPackages(true); }
 
 // ---------- detail drawer ----------
-async function openPkg(pkg) {
+function openPkg(pkg) {
   $('#drawer').classList.remove('hidden'); $('#scrim').classList.remove('hidden');
   $('#d-body').innerHTML = '<p class="mut">loading…</p>';
   $('#d-label').textContent = LABELS[pkg] || pkg; $('#d-pkg').textContent = pkg;
-  $('#d-icon').src = `/icon/${SERIAL}/${pkg}.png`;
-  const d = await api(`/api/device/${SERIAL}/package/${encodeURIComponent(pkg)}`);
-  const i = d.info;
+  $('#d-icon').src = `/icon/${SERIAL}/${pkg}.png?placeholder=1`;
   const snapRow = (name, src) => `<div class="snap"><span class="mono">${esc(name)} <span class="tag ${src==='pc'?'has':''}">${src}</span></span>
     <span>
       <button class="ghost" onclick="restorePkg('${esc(pkg)}','${esc(name)}','${src}')">restore</button>
       <button class="ghost" onclick="pullPkg('${esc(pkg)}','${esc(name)}')">pull→PC</button>
       ${src==='device'?`<button class="danger" onclick="deletePkg('${esc(pkg)}','${esc(name)}')">delete</button>`:''}
     </span></div>`;
-  $('#d-body').innerHTML = `
-    <dl class="kv">
-      <dt>label</dt><dd>${esc(i.label||'')}</dd>
-      <dt>versionName</dt><dd>${esc(i.versionName||'—')}</dd>
-      <dt>versionCode</dt><dd>${esc(i.versionCode||'—')}</dd>
-      <dt>targetSdk</dt><dd>${esc(i.targetSdk||'—')}</dd>
-      <dt>minSdk</dt><dd>${esc(i.minSdk||'—')}</dd>
-      <dt>installer</dt><dd>${esc(i.installer||'—')}</dd>
-      <dt>uid</dt><dd>${esc(i.uid||i.appId||'—')}</dd>
-    </dl>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
-      <button onclick="backupPkg('${esc(pkg)}')">backup</button>
-      <button class="ghost" onclick="backupPkg('${esc(pkg)}',true)">backup + mirror PC</button>
-      <button class="ghost" onclick="verifyPkg('${esc(pkg)}')">verify</button>
-    </div>
-    <h4>Device snapshots</h4>
-    ${d.snapshots.map(s=>snapRow(s,'device')).join('') || '<p class="mut">none</p>'}
-    <h4>PC mirror</h4>
-    ${d.pc_snapshots.map(s=>snapRow(s,'pc')).join('') || '<p class="mut">none — use “pull→PC”</p>'}
-    <h4>Inspect</h4><pre class="mono" style="white-space:pre-wrap">${esc(d.inspect||'')}</pre>`;
+  const renderDetails = d => {
+    const i = d.info || {};
+    $('#d-body').innerHTML = `
+      <dl class="kv">
+        <dt>label</dt><dd>${esc(i.label||'')}</dd>
+        <dt>versionName</dt><dd>${esc(i.versionName||'—')}</dd>
+        <dt>versionCode</dt><dd>${esc(i.versionCode||'—')}</dd>
+        <dt>targetSdk</dt><dd>${esc(i.targetSdk||'—')}</dd>
+        <dt>minSdk</dt><dd>${esc(i.minSdk||'—')}</dd>
+        <dt>installer</dt><dd>${esc(i.installer||'—')}</dd>
+        <dt>uid</dt><dd>${esc(i.uid||i.appId||'—')}</dd>
+      </dl>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
+        <button onclick="backupPkg('${esc(pkg)}')">backup</button>
+        <button class="ghost" onclick="backupPkg('${esc(pkg)}',true)">backup + mirror PC</button>
+        <button class="ghost" onclick="verifyPkg('${esc(pkg)}')">verify</button>
+      </div>
+      <h4>Device snapshots</h4>
+      ${(d.snapshots||[]).map(s=>snapRow(s,'device')).join('') || '<p class="mut">none</p>'}
+      <h4>PC mirror</h4>
+      ${(d.pc_snapshots||[]).map(s=>snapRow(s,'pc')).join('') || '<p class="mut">none — use “pull→PC”</p>'}
+      <h4>Inspect</h4><pre class="mono" style="white-space:pre-wrap">${esc(d.inspect||'')}</pre>`;
+  };
+  // Paint a useful shell before either request finishes.
+  renderDetails({info: {package: pkg, label: LABELS[pkg] || pkg}, snapshots: [],
+    pc_snapshots: [], inspect: 'Loading PC mirror and device details in parallel…'});
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  let fullRendered = false;
+  api(`/api/device/${SERIAL}/package/${encodeURIComponent(pkg)}?pc_only=1`).then(d => {
+    if (!fullRendered) renderDetails(d);
+  }).catch(e => {
+    if (!fullRendered) $('#d-body').innerHTML = `<p class="err-text">${esc(e.message)}</p>`;
+  });
+  api(`/api/device/${SERIAL}/package/${encodeURIComponent(pkg)}`, {signal: controller.signal}).then(d => {
+    fullRendered = true;
+    $('#d-icon').src = `/icon/${SERIAL}/${pkg}.png`;
+    renderDetails(d);
+  }).catch(e => {
+    if (e.name !== 'AbortError' && !fullRendered) {
+      $('#d-body').insertAdjacentHTML('beforeend', `<p class="err-text">${esc(e.message)}</p>`);
+    }
+  }).finally(() => clearTimeout(timer));
 }
 function closeDrawer(){ $('#drawer').classList.add('hidden'); $('#scrim').classList.add('hidden'); }
 
@@ -304,7 +357,7 @@ async function bulkRestore() {
 }
 async function restorePkg(pkg, snap, src) {
   if (!confirm(`Restore ${pkg} @ ${snap} (${src})?`)) return;
-  const body = src==='pc' ? {snapshot: snap, from_pc: true} : {snapshot: snap};
+  const body = src==='pc' ? {snapshot: snap, from_pc: true, allow_downgrade: true, no_keystore: true} : {snapshot: snap};
   const d = await post(`/api/device/${SERIAL}/package/${encodeURIComponent(pkg)}/restore`, body);
   watchJob(d.job, 'restore '+pkg); toast('restore started', '', d.job); goto('jobs');
 }
@@ -325,16 +378,21 @@ async function verifyPkg(pkg) {
 }
 
 // ---------- jobs ----------
-async function renderJobs() {
+function renderJobs() {
   const v = $('#view');
-  const d = await api('/api/jobs');
   v.innerHTML = `<div class="card"><h3>Jobs</h3>
     <table><tr><th>id</th><th>label</th><th>status</th><th>exit</th><th>created</th><th></th></tr>
-    ${d.jobs.map(j=>`<tr><td class="mono">${j.id}</td><td>${esc(j.label)}</td>
+    <tbody id="jobs-body"><tr><td colspan="6" class="mut">Loading jobs in background…</td></tr></tbody></table></div>`;
+  api('/api/jobs').then(d => {
+    const body = $('#jobs-body');
+    if (!body || VIEW !== 'jobs') return;
+    body.innerHTML = d.jobs.map(j=>`<tr><td class="mono">${j.id}</td><td>${esc(j.label)}</td>
       <td>${j.status==='running'||j.status==='queued' ? '<span class="spin"></span> '+j.status : `<span class="${j.status==='succeeded'?'ok':'err'}">${j.status}</span>`}</td>
       <td>${j.exit??''}</td><td class="mut">${esc((j.created||'').slice(0,19).replace('T',' '))}</td>
-      <td><button class="ghost" onclick="openJob('${j.id}')">log</button></td></tr>`).join('') || '<tr><td colspan="6" class="mut">no jobs yet</td></tr>'}
-    </table></div>`;
+      <td><button class="ghost" onclick="openJob('${j.id}')">log</button></td></tr>`).join('') || '<tr><td colspan="6" class="mut">no jobs yet</td></tr>';
+  }).catch(e => {
+    const body = $('#jobs-body'); if (body) body.innerHTML = `<tr><td colspan="6" class="err-text">${esc(e.message)}</td></tr>`;
+  });
   refreshJobsBadge();
 }
 function openJob(id) {
@@ -414,8 +472,6 @@ async function rawRun(){ const r=$('#raw').value.trim(); if(!r)return; const o=$
   const d=await post(`/api/device/${SERIAL}/run`,{args:r.split(/\s+/)}); o.textContent='exit '+d.exit+'\n'+d.out; }
 
 // ---------- boot ----------
-(async () => {
-  await loadDevices();
-  setInterval(refreshJobsBadge, 8000);
-  render();
-})();
+render();
+loadDevices().then(() => render()).catch(e => toast(e.message, 'bad'));
+setInterval(refreshJobsBadge, 8000);

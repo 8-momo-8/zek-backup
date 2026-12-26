@@ -22,11 +22,13 @@ Deps: Python 3 + Flask + Pillow (`pacman -S python-flask python-pillow`, or pip)
 | Tools | doctor/manifest/outdated/housekeeping + raw `zek` command runner |
 
 ## Speed design (vs naive polling)
-- Package list cached on disk (120 s); labels/icons cached by APK fingerprint (`size:mtime`)
-- Label + icon warm-up in an 8-thread pool; UI polls `/api/packages/meta` and swaps labels in live
-- APK metadata parsed in pure Python (`apkmeta.py`: binary manifest + resources.arsc) — no apktool/Java, ~50 ms/app after the one-time pull
+- Package list cached on disk; labels/icons cached by APK fingerprint (`size:mtime`)
+- Label + icon warm-up uses a bounded 8-thread pool; UI polls `/api/packages/meta` and swaps labels in live
+- Package drawer renders PC data immediately; device info, snapshots, and inspection run concurrently with bounded waits
+- PC snapshot data and sibling properties are pulled concurrently into the snapshot directory
+- APK metadata parsed in pure Python (`apkmeta.py`: binary manifest + resources.arsc) — no apktool/Java
 - Icons served from cache with `Cache-Control: max-age=86400`; placeholder avatars generated on miss
-- Job logs stream via Server-Sent Events (`/api/jobs/<id>/stream`) instead of polling; each job persists `cache/jobs/<id>.{json,log}`
+- Job logs stream via Server-Sent Events (`/api/jobs/<id>/stream`) instead of polling; interrupted jobs are marked failed after restart instead of remaining permanently `running`
 
 ## API
 ```
@@ -36,6 +38,7 @@ GET  /api/packages?serial=&system=1&user=0&refresh=1
 GET  /api/packages/meta?serial=        {labels:{pkg:label}, warming}
 GET  /icon/<serial>/<pkg>.png
 GET  /api/device/<serial>/package/<pkg>           detail: info + snapshots + pc + inspect
+                                                 (`?pc_only=1` renders PC data without device calls)
 POST /api/device/<serial>/package/<pkg>/backup    {compression, level, encrypt, password, no_keystore, apk_only, exclude_cache, mirror, snapshot_name}
 POST /api/device/<serial>/package/<pkg>/restore   {snapshot, from_pc, apk_only, data_only, allow_downgrade, no_keystore, ...}
 POST /api/device/<serial>/package/<pkg>/delete    {snapshot | all | keep}
