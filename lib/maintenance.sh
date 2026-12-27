@@ -9,9 +9,14 @@ zek_cmd_snapshots() {
   [ "$#" -ge 1 ] || zek_die "snapshots requires a package name"
   package_name=$1
   shift
+  snapshots_long=0
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --long|--details)
+        snapshots_long=1
+        shift
+        ;;
       --root)
         [ "$#" -ge 2 ] || zek_die "--root requires a value"
         ZK_BACKUP_ROOT=$2
@@ -26,10 +31,38 @@ zek_cmd_snapshots() {
 
   package_root=$ZK_BACKUP_ROOT/$package_name
   [ -d "$package_root" ] || zek_die "no snapshots were found for $package_name"
-  for candidate in "$package_root"/*; do
-    [ -d "$candidate" ] || continue
-    printf '%s\n' "${candidate##*/}"
-  done
+  if [ "$snapshots_long" = 1 ]; then
+    printf '# snapshot\tbackup_date\tversion_name\tversion_code\tsize\tcompression\tcipher\thas_apk\thas_data\thas_keystore\tstate\n'
+  fi
+  while IFS="$(printf '\t')" read -r snapshots_mtime snapshots_dir; do
+    [ -n "$snapshots_dir" ] || continue
+    if [ "$snapshots_long" != 1 ]; then
+      printf '%s\n' "${snapshots_dir##*/}"
+      continue
+    fi
+    (
+      snapshots_name=${snapshots_dir##*/}
+      snapshots_meta=$(zek_metadata_file_for_snapshot "$package_name" "$snapshots_dir" 2>/dev/null) || snapshots_meta=
+      snapshots_state=damaged
+      if [ -n "$snapshots_meta" ]; then
+        zek_reset_metadata_env
+        snapshots_env=$(zek_engine_run read-props --input "$snapshots_meta" --backup-root "$package_root" 2>/dev/null) && {
+          eval "$snapshots_env"
+          snapshots_state=ok
+        }
+      fi
+      if [ "$snapshots_state" = ok ]; then
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tok\n' \
+          "$snapshots_name" "${backup_date:-}" "${version_name:-}" "${version_code:-}" "${size:-0}" \
+          "${compression:-}" "${cipher_type:-}" "${has_apk:-0}" \
+          "${has_app_data:-${has_data:-0}}" "${has_keystore_data:-${has_keystore:-0}}"
+      else
+        printf '%s\t\t\t\t\t\t\t\t\t\tdamaged\n' "$snapshots_name"
+      fi
+    )
+  done <<EOF
+$(zek_snapshot_dirs_newest_first "$package_name")
+EOF
 }
 
 zek_cmd_inspect() {
@@ -128,6 +161,9 @@ zek_snapshot_dirs_newest_first() {
 
   for sort_candidate in "$sort_package_root"/*; do
     [ -d "$sort_candidate" ] || continue
+    case "${sort_candidate##*/}" in
+      .*|*.zek-damaged) continue ;;
+    esac
     printf '%s\t%s\n' "$(stat -c %Y "$sort_candidate" 2>/dev/null || printf '0')" "$sort_candidate"
   done | sort -rn -k1,1
 }
@@ -222,6 +258,52 @@ EOF
   zek_ui "removed $delete_removed of $delete_total snapshots for $delete_package"
 }
 
+zek_cmd_rename() {
+  [ "$#" -ge 3 ] || zek_die "rename requires a package, the old snapshot name and the new snapshot name"
+  rename_package=$1
+  rename_old=$2
+  rename_new=$3
+  shift 3
+
+  case "$rename_package" in
+    ''|.|..|*/*|*[!A-Za-z0-9._-]*) zek_die "invalid package name '$rename_package'" ;;
+  esac
+  zek_validate_snapshot_name "$rename_old"
+  zek_validate_snapshot_name "$rename_new"
+  [ "$rename_old" != "$rename_new" ] || zek_die "the old and new snapshot names are the same"
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --root)
+        [ "$#" -ge 2 ] || zek_die "--root requires a value"
+        ZK_BACKUP_ROOT=$2
+        zek_resolve_backup_root
+        shift 2
+        ;;
+      *)
+        zek_die "unknown rename option '$1'"
+        ;;
+    esac
+  done
+
+  rename_root=$ZK_BACKUP_ROOT/$rename_package
+  rename_old_dir=$rename_root/$rename_old
+  rename_new_dir=$rename_root/$rename_new
+  [ -d "$rename_old_dir" ] || zek_die "snapshot '$rename_old' was not found for $rename_package"
+  [ ! -e "$rename_new_dir" ] || zek_die "snapshot '$rename_new' already exists for $rename_package"
+  [ ! -e "$rename_root/$rename_new.properties" ] || zek_die "snapshot metadata '$rename_new.properties' already exists for $rename_package"
+
+  mv "$rename_old_dir" "$rename_new_dir" || zek_die "could not rename snapshot directory $rename_old_dir"
+  if [ -f "$rename_root/$rename_old.properties" ]; then
+    mv "$rename_root/$rename_old.properties" "$rename_root/$rename_new.properties" || {
+      mv "$rename_new_dir" "$rename_old_dir" 2>/dev/null || true
+      zek_die "could not rename snapshot metadata $rename_old.properties"
+    }
+  fi
+  zek_ui "renamed $rename_package/$rename_old -> $rename_new"
+  printf '%s\n' "$rename_new_dir"
+}
+
 # Decodes one archive through the engine and lists it with tar, so a damaged gzip/zstd stream, a
 # failed AES-GCM tag or a truncated tar all fail here instead of during a restore.
 zek_verify_archive() {
@@ -287,7 +369,7 @@ zek_verify_apk_file() {
     return 1
   fi
 
-  verify_apk_magic=$(head -c 2 "$verify_apk_path" 2>/dev/null || true)
+  verify_apk_magic=$(dd if="$verify_apk_path" bs=1 count=2 2>/dev/null || true)
   if [ "$verify_apk_magic" != "PK" ]; then
     printf '  FAIL     %s is not a zip/apk file\n' "$verify_apk_name"
     return 1

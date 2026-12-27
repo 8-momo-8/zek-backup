@@ -11,8 +11,8 @@ android {
         applicationId = "com.zek.backup.engine"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.5.1"
         buildConfigField("int", "MAJOR", "8")
         buildConfigField("int", "MINOR", "5")
     }

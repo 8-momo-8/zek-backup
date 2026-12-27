@@ -17,13 +17,13 @@
 #
 # Environment:
 #   ZK            path to the zek CLI        (default /data/adb/zek/bin/zek)
-#   ZK_BIG_APP    app with real data         (default com.bankofireland.mobilebanking)
+#   ZK_BIG_APP    installed app with real data to exercise (default com.android.chrome)
 #   ZK_TEST_ROOT  scratch backup root        (default /data/local/tmp/zek-flags)
 #
 set -u
 
 ZEK=${ZK:-/data/adb/zek/bin/zek}
-BIG=${ZK_BIG_APP:-com.bankofireland.mobilebanking}
+BIG=${ZK_BIG_APP:-com.android.chrome}
 ROOT=${ZK_TEST_ROOT:-/data/local/tmp/zek-flags}
 PW=/data/local/tmp/zek-flag-pw
 PW_BAD=/data/local/tmp/zek-flag-pw-bad

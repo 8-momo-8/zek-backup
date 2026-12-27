@@ -3,6 +3,64 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.1] - 2026-12-27
+
+### Fixed
+
+- Engine: Android 14 `SQLiteDatabase` crashed headless calls with `SecurityException` because
+  `SQLiteCompatibilityWalFlags` tried to read `Settings.Global` through an unregistered
+  `app_process` Application. The engine now initialises those flags through the framework's
+  public `init("")` hook before any SQLite open, so keystore inspection, merge, special
+  backups, `doctor` and `selftest` work on Android 14+ tablets and phones. Keystore inspection
+  failures are also reported as `keystore_error` instead of breaking the whole `package-info`.
+- Concurrent `zek` runs no longer race: root usability probes are per-process, package-info and
+  keystore cache directories are per-PID and removed on exit, and stale caches are swept after
+  a day. Parallel WebUI jobs can now query/backup simultaneously without false "root unavailable"
+  failures.
+- `zek backup` now aborts when tar fails in uncompressed or engine-codec paths instead of saving a
+  partial archive as success; gzip/tar extraction failures are reported in the same way.
+- `--skip-path` rejects a missing argument; `--exclude` validates relative paths; hidden and
+  `*.zek-damaged` directories are hidden from snapshot listings and "newest" selection.
+- `doctor` counts package roots as directories, not loose files.
+- `zek list --system` is ~15x faster on devices where `/system/bin/printf` is external: the hot
+  package loop uses the shell builtin `echo`.
+- Android 8.0 (API 26) compatibility: removed every dependency on `awk` (not shipped on Android
+  8; TSV rows are split with POSIX parameter expansion and reports/stats/dedupe run in pure
+  shell), switched `gzip -dc` to `gzip -d -c` (Android 8's toybox gzip rejects combined flags),
+  replaced `head -c` with `dd bs=1 count=N` for APK magic checks (Android 8's head has no `-c`),
+  and call zstd-jni's `Native.assumeLoaded()` after loading the bundled `.so` so Android 8/9
+  linkers do not fail with `UnsatisfiedLinkError`. `selftest` now prints the exception message
+  when a codec cannot load.
+- Restore now stages extraction inside the target directory, so moving files into place is a
+  rename within one SELinux label and filesystem. Android 10 (API 29) rejected renaming a staging
+  tree from `/data/adb` (`adb_data_file`) into app data (`app_data_file`) with `EPERM`, making
+  restore fail and wiping the target directory; staging is also cleaned by an `EXIT` trap if
+  extraction fails, leaving existing app data intact.
+
+### Added
+
+- `zek selftest` runs the engine's AES-GCM, zstd and keystore-merge round trips and reports
+  `RESULT: ok` per ROM/framework.
+- `zek snapshots <package> --long` prints a TSV table (date, version, size, compression, cipher,
+  parts, state), newest first.
+- `zek stats` summarises the backup root (package roots, snapshots, damaged/encrypted counts,
+  bytes, largest snapshot, latest backup).
+- `zek rename <package> <old> <new>` renames a snapshot directory and its metadata.
+- `zek backup --exclude PATH` skips one extra path relative to the app data root (repeatable,
+  shell globs allowed).
+- Password resolution accepts the legacy `ZEK_UI_PASSWORD` environment variable (WebUI
+  compatibility) alongside `ZK_PASSWORD`, `--password-file` and `--password-env`.
+- WebUI v3 (see `webui/README.md`): validated REST API with JSON errors, advanced backup/restore/
+  bulk/special forms covering every CLI option, secure per-job password temp files that never
+  appear in logs, snapshot metadata cards, Snapshots view, dashboard stats, PC mirror metadata/
+  push/delete/pull-all, per-job inspect/verify/rename, resumable SSE logs, job cancel/delete/log
+  download, diagnostics, manifest download, raw runner and responsive layout.
+- Cross-version test harness: `tests/testapp/` builds a tiny universal fixture APK (files,
+  device-protected state and an AndroidKeyStore AES key) and `tests/emulator-matrix.sh` boots
+  rootable AOSP x86_64 images for Android 8.0-16 (API 26-36, including API 29 and 31), deploys
+  zek and runs the 60-check suite on each; `docs/testing.md` documents the matrix and
+  banking-app backup verification.
+
 ## [0.5.0] - 2026-12-07
 
 ### Changed

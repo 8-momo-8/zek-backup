@@ -24,7 +24,7 @@ zek_path_context() {
     printf '?\n'
     return 0
   fi
-  context=$(ls -Zd "$target_path" 2>/dev/null | awk 'NR == 1 { print $1 }')
+  context=$(ls -Zd "$target_path" 2>/dev/null | sed -n '1s/ .*//p')
   if [ -z "$context" ]; then
     printf '?\n'
   else
@@ -184,35 +184,43 @@ zek_restore_tree() {
   # The archive is unpacked into a staging directory first: a wrong password or
   # a corrupt archive fails here, before the target's contents are replaced, so
   # a failed restore leaves the app's current data intact instead of wiping it.
-  # The move afterwards is a rename within /data, which costs no extra copy.
-  staging_dir=$(zek_temp_dir)
-  [ -d "$staging_dir" ] || zek_die "failed to create staging directory for $target_dir"
-  zek_extract_archive "$archive_file" "$staging_dir"
+  # Staging lives inside the target directory itself so the move afterwards is a
+  # rename within one SELinux label and filesystem (Android 10 denies renaming a
+  # staging tree under /data/adb, labelled adb_data_file, into app_data_file).
+  # The EXIT trap removes the staging directory if extraction fails.
+  mkdir -p "$target_dir" || zek_die "failed to create target directory $target_dir"
+  restore_staging_dir=$(mktemp -d "$target_dir/.zek-staging.XXXXXX") ||
+    zek_die "failed to create staging directory for $target_dir"
+  restore_staging_name=${restore_staging_dir##*/}
+  trap 'rm -rf "$restore_staging_dir"' EXIT HUP INT TERM
+  zek_extract_archive "$archive_file" "$restore_staging_dir"
 
-  mkdir -p "$target_dir"
-  zek_wipe_directory "$target_dir" "$preserve_a" "$preserve_b" "$preserve_c" "$preserve_d" "$preserve_e"
+  zek_wipe_directory "$target_dir" "$preserve_a" "$preserve_b" "$preserve_c" "$preserve_d" "$preserve_e" "$restore_staging_name"
 
   # Entries the target preserves are merged with tar, which is what extracting
-  # directly into the target did; everything else is renamed into place.
-  for staging_entry in "$staging_dir"/* "$staging_dir"/.[!.]* "$staging_dir"/..?*; do
-    [ -e "$staging_entry" ] || continue
-    staging_entry_name=${staging_entry##*/}
-    staging_preserved=0
+  # directly into the target did; everything else is moved into place.
+  restore_staging_entry=
+  for restore_staging_entry in "$restore_staging_dir"/* "$restore_staging_dir"/.[!.]* "$restore_staging_dir"/..?*; do
+    [ -e "$restore_staging_entry" ] || continue
+    restore_entry_name=${restore_staging_entry##*/}
+    restore_preserved=0
     for preserved_name in "$preserve_a" "$preserve_b" "$preserve_c" "$preserve_d" "$preserve_e"; do
-      [ "$staging_entry_name" = "$preserved_name" ] && { staging_preserved=1; break; }
+      [ "$restore_entry_name" = "$preserved_name" ] && { restore_preserved=1; break; }
     done
-    if [ "$staging_preserved" = 1 ]; then
-      (cd "$staging_dir" && zek_ub tar -cf - "$staging_entry_name") |
+    if [ "$restore_preserved" = 1 ]; then
+      (cd "$restore_staging_dir" && zek_ub tar -cf - "$restore_entry_name") |
         (cd "$target_dir" && zek_ub tar -xf -) ||
-        zek_die "failed to merge preserved $staging_entry_name into $target_dir"
-      rm -rf "$staging_entry"
+        zek_die "failed to merge preserved $restore_entry_name into $target_dir"
+      rm -rf "$restore_staging_entry"
     else
-      mv -f "$staging_entry" "$target_dir"/ ||
-        zek_die "failed to move $staging_entry_name into $target_dir"
+      mv -f "$restore_staging_entry" "$target_dir"/ ||
+        zek_die "failed to move $restore_entry_name into $target_dir"
     fi
   done
 
-  rm -rf "$staging_dir"
+  rm -rf "$restore_staging_dir"
+  restore_staging_dir=
+  trap - EXIT HUP INT TERM
 }
 
 # /data/misc/keystore is shared by every app, so a restore must not swap the whole database out from

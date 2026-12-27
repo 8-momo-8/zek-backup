@@ -62,6 +62,15 @@ build_zip() {
       -x 'engine-source/build/*' \
       -x 'engine-source/.kotlin/*' \
       -x 'engine-source/.DS_Store' \
+      -x 'webui/cache/*' \
+      -x 'webui/*.log' \
+      -x 'webui/__pycache__/*' \
+      -x 'tests/testapp/zek-testapp.apk' \
+      -x 'backups/*' \
+      -x 'banking-test-apps/*' \
+      -x 'credentials/*' \
+      -x 'keys/*' \
+      -x '*.env' \
       >/dev/null
   )
   echo "$output_file"

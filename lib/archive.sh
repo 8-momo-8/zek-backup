@@ -70,7 +70,19 @@ zek_snapshot_strings_value_after_key() {
   key_name=$2
 
   if command -v strings >/dev/null 2>&1; then
-    strings "$file_path" 2>/dev/null | awk -v key="$key_name" 'found && NF { print; exit } $0 == key { found = 1 }'
+    strings "$file_path" 2>/dev/null | {
+      found=0
+      while IFS= read -r strings_line; do
+        if [ "$found" = 1 ]; then
+          if [ -n "$strings_line" ]; then
+            printf '%s\n' "$strings_line"
+            break
+          fi
+        elif [ "$strings_line" = "$key_name" ]; then
+          found=1
+        fi
+      done
+    }
   else
     return 1
   fi
@@ -286,6 +298,13 @@ zek_password_value() {
     return 0
   fi
 
+  # Environment variable set by the bundled WebUI (kept for compatibility
+  # with older WebUI versions that pass the password this way).
+  if [ -n "${ZEK_UI_PASSWORD:-}" ]; then
+    printf '%s\n' "$ZEK_UI_PASSWORD"
+    return 0
+  fi
+
   return 1
 }
 
@@ -325,7 +344,7 @@ zek_codec_transform() {
         return 0
         ;;
       decompress)
-        gzip -dc "$codec_input" >"$codec_output" || zek_die "gzip decompress failed ($codec_input)"
+        gzip -d -c "$codec_input" >"$codec_output" || zek_die "gzip decompress failed ($codec_input)"
         return 0
         ;;
     esac
@@ -393,19 +412,28 @@ zek_backup_tree() {
   # of megabytes, and writing then reading a temporary tar cost a full extra pass over it. A tar
   # failure inside the pipe is invisible to gzip's exit status, so it is reported through a marker.
   if [ "$encrypted" = 0 ] && [ "$backup_compression" = no ]; then
-    zek_create_tar_file "$backup_source_dir" "$archive_file" "$backup_exclude_args"
+    zek_create_tar_file "$backup_source_dir" "$archive_file" "$backup_exclude_args" ||
+      zek_die "tar failed reading $backup_source_dir"
   elif [ "$encrypted" = 0 ] && [ -z "$backup_compression_level" ] && [ "$backup_compression" = gz ] && command -v gzip >/dev/null 2>&1; then
     codec_marker=$(zek_temp_file)
     ( zek_stream_tar "$backup_source_dir" "$backup_exclude_args" || printf 'failed\n' >"$codec_marker" ) |
-      gzip -c >"$archive_file"
+      gzip -c >"$archive_file" || {
+        rm -f "$codec_marker"
+        rm -f "$archive_file"
+        zek_die "gzip failed compressing $backup_source_dir"
+      }
     if [ -s "$codec_marker" ]; then
       rm -f "$codec_marker"
+      rm -f "$archive_file"
       zek_die "tar failed reading $backup_source_dir"
     fi
     rm -f "$codec_marker"
   else
     plain_tar=$(zek_temp_file)
-    zek_create_tar_file "$backup_source_dir" "$plain_tar" "$backup_exclude_args"
+    zek_create_tar_file "$backup_source_dir" "$plain_tar" "$backup_exclude_args" || {
+      rm -f "$plain_tar"
+      zek_die "tar failed reading $backup_source_dir"
+    }
     zek_codec_transform compress "$plain_tar" "$archive_file" "$backup_compression" "$password" "$backup_compression_level"
     rm -f "$plain_tar"
   fi
@@ -465,8 +493,11 @@ zek_extract_archive() {
   fi
   if [ "$extract_encrypted" = 0 ] && [ "$extract_compression" = gz ] && command -v gzip >/dev/null 2>&1; then
     extract_codec_marker=$(zek_temp_file)
-    ( gzip -dc "$extract_archive_file" || printf 'failed\n' >"$extract_codec_marker" ) |
-      zek_ub tar -xf - -C "$extract_target_dir"
+    ( gzip -d -c "$extract_archive_file" || printf 'failed\n' >"$extract_codec_marker" ) |
+      zek_ub tar -xf - -C "$extract_target_dir" || {
+        rm -f "$extract_codec_marker"
+        zek_die "tar could not extract $extract_archive_file"
+      }
     if [ -s "$extract_codec_marker" ]; then
       rm -f "$extract_codec_marker"
       zek_die "gzip could not decompress $extract_archive_file"
@@ -477,7 +508,10 @@ zek_extract_archive() {
 
   extract_plain_tar=$(zek_temp_file)
   zek_codec_transform decompress "$extract_archive_file" "$extract_plain_tar" "$extract_compression" "$extract_password"
-  zek_ub tar -xf "$extract_plain_tar" -C "$extract_target_dir"
+  zek_ub tar -xf "$extract_plain_tar" -C "$extract_target_dir" || {
+    rm -f "$extract_plain_tar"
+    zek_die "tar could not extract $extract_archive_file"
+  }
   rm -f "$extract_plain_tar"
 }
 

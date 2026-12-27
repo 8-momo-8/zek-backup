@@ -2,23 +2,26 @@
 
 zek_help() {
   cat <<'EOF'
-Zek 0.5.0
+Zek 0.5.1
 
 Usage:
   zek help
   zek version
   zek list [--user N] [--system]
-  zek snapshots <package>             # snapshots for one package
+  zek snapshots <package> [--long]   # snapshots for one package, newest first
   zek inspect <package> [snapshot]    # metadata and file listing
   zek verify <package> [snapshot]     # decode every archive, check the APKs, compare against the device
   zek backup <package>... [options]   # create a snapshot
   zek restore <package> [snapshot] [options]
   zek delete <package> [snapshot] [--keep N | --all]
+  zek rename <package> <old> <new>    # rename a snapshot
   zek special backup|list|restore|verify|delete [options]
   zek outdated [--user N] [--all-installed]
   zek housekeeping [--keep N] [--dry-run] [--clean-damaged]
   zek manifest
+  zek stats                           # backup-root summary (packages, snapshots, bytes)
   zek doctor                          # environment check in one pass
+  zek selftest                        # engine crypto/zstd/keystore round-trip checks
   zek trace <package> [options]       # forensic record of what a run saw
 
 Common options:
@@ -44,6 +47,8 @@ Backup options:
   --level N                 Compression level: 1..9 for gz, 1..22 for zst. Default: codec default
   --encrypt none|password   Encrypt data archives. APK files stay raw
   --exclude-cache           Skip the app's cache and code_cache directories
+  --exclude PATH            Skip one more path relative to the app data root
+                            (repeatable, shell globs allowed, e.g. files/big.bin)
   --apk-only                Backup only the APKs and exclude app data, OBB, media, and other app files
   --no-apk
   --no-data
@@ -108,6 +113,11 @@ Snapshot maintenance and reports:
                             gzip/zstd stream, the AES-GCM tag and the tar headers, checks that the
                             APKs are present and are real zip files, and checks the APKs' min_sdk,
                             target_sdk and native ABIs against this device
+  zek snapshots <package> [--long]
+                            List snapshots newest first; --long adds a TSV table with date, version,
+                            size, compression, cipher and which parts each snapshot holds
+  zek rename <package> <old> <new>
+                            Rename a snapshot directory and its metadata file
   zek delete <package> <snapshot>
                             Remove one snapshot directory and its .properties file
   zek delete <package> --keep N
@@ -125,17 +135,25 @@ Snapshot maintenance and reports:
                             deleted
   zek manifest              Every snapshot's metadata as one TSV stream: the audit record of the
                             whole backup root
+  zek stats                 Summary of the backup root: packages, snapshots, damaged/encrypted counts,
+                            bytes, largest snapshot and latest backup date
   zek doctor                 Check root, the engine, crypto, zstd, keystore merge, tools, the backup
                             root, the device SDK/ABI, the keystore service and the special-backup
                             sources in one report
+  zek selftest               Run the engine's AES-GCM, zstd and keystore-merge self-tests and print
+                            RESULT: ok when every check on this ROM/framework passes
 
 Examples:
   su 0 zek list
   su 0 zek backup com.termux
   su 0 zek backup com.termux --apk-only
   su 0 zek backup com.termux --compression zst --level 19
+  su 0 zek backup com.termux --exclude 'files/cache*' --exclude-cache
   su 0 zek backup --file /sdcard/pkglist.txt --exclude-cache
   su 0 zek backup --all --all-users
+  su 0 zek snapshots com.termux --long
+  su 0 zek rename com.termux old-name new-name
+  su 0 zek stats
   su 0 zek trace com.termux
   su 0 ZK_PASSWORD=secret zek backup com.termux --encrypt password
   su 0 zek special backup --what sms,calllogs,wifi
@@ -148,6 +166,7 @@ Examples:
   su 0 zek verify com.termux
   su 0 zek delete com.termux --keep 3
   su 0 zek doctor
+  su 0 zek selftest
   su 0 zek restore com.termux
   su 0 zek restore com.termux --apk-only
   su 0 zek restore com.termux --keystore-force
@@ -211,6 +230,7 @@ zek_parse_options() {
   zek_opt_encryption=none
   zek_opt_level=
   zek_opt_exclude_cache=0
+  zek_opt_exclude_paths=
   zek_opt_package_file=
   zek_opt_all_users=0
   zek_opt_snapshot_name=
@@ -306,6 +326,18 @@ zek_parse_options() {
         zek_opt_exclude_cache=1
         shift
         ;;
+      --exclude)
+        [ "$command_label" = backup ] || zek_die "--exclude is a backup option"
+        [ "$#" -ge 2 ] || zek_die "--exclude requires a value"
+        zek_exclude_value=$2
+        case "$zek_exclude_value" in
+          ''|/*|*..*|*[!A-Za-z0-9._/*?-]*)
+            zek_die "--exclude needs a relative path without .. or spaces (for example files/big.bin or cache*)"
+            ;;
+        esac
+        zek_opt_exclude_paths="${zek_opt_exclude_paths}${zek_opt_exclude_paths:+ }$zek_exclude_value"
+        shift 2
+        ;;
       --file)
         [ "$command_label" = backup ] || zek_die "--file is a backup option"
         [ "$#" -ge 2 ] || zek_die "--file requires a value"
@@ -397,7 +429,8 @@ zek_parse_options() {
         ;;
       --skip-path)
         [ "$command_label" = restore ] || zek_die "--skip-path is a restore option"
-        zek_skip_path=${2:-}
+        [ "$#" -ge 2 ] || zek_die "--skip-path requires a path"
+        zek_skip_path=$2
         case "$zek_skip_path" in
           ''|/*|*..*)
             zek_die "--skip-path needs a path relative to the app's data directory, without .. (for example files/app.keystore)"
@@ -494,6 +527,9 @@ zek_main() {
     delete)
       zek_cmd_delete "$@"
       ;;
+    rename)
+      zek_cmd_rename "$@"
+      ;;
     special)
       zek_cmd_special "$@"
       ;;
@@ -506,8 +542,14 @@ zek_main() {
     manifest)
       zek_cmd_manifest "$@"
       ;;
+    stats)
+      zek_cmd_stats "$@"
+      ;;
     doctor)
       zek_cmd_doctor "$@"
+      ;;
+    selftest)
+      zek_cmd_selftest "$@"
       ;;
     backup)
       zek_cmd_backup "$@"

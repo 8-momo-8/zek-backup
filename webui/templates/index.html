@@ -4,16 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>zek WebUI</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2307111f'/%3E%3Cpath d='M16 4l10 12-10 12L6 16z' fill='%2322d3ee'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css?v=3">
 </head>
 <body>
 <div class="bg"></div>
 <div class="app">
   <aside class="sidebar">
-    <div class="brand"><span class="logo">◆</span><div><b>zek</b><small>WebUI v2</small></div></div>
+    <div class="brand"><span class="logo">◆</span><div><b>zek</b><small>WebUI v3</small></div></div>
     <nav id="nav">
       <a data-v="dashboard" class="on">⌂ Dashboard</a>
       <a data-v="packages">▦ Packages <span class="badge" id="nav-pkg-count"></span></a>
+      <a data-v="snapshots">▤ Snapshots</a>
       <a data-v="jobs">⚙ Jobs <span class="badge" id="nav-job-count"></span></a>
       <a data-v="special">✦ Special</a>
       <a data-v="tools">⌁ Tools</a>
@@ -23,6 +25,7 @@
       <select id="devsel"></select>
       <div class="mut small" id="devinfo"></div>
       <div class="mut small mono" id="zekpath"></div>
+      <button id="install-zek" class="ghost" style="width:100%;margin-top:8px" onclick="installZek()" title="Install or update zek on the selected device">Install zek</button>
     </div>
   </aside>
   <main class="main">
@@ -47,19 +50,19 @@
 </div>
 <div id="scrim" class="scrim hidden" onclick="closeDrawer()"></div>
 
-<!-- backup modal -->
+<!-- action modal -->
 <div id="modal" class="modal hidden">
   <div class="modal-card">
     <h3 id="m-title">Backup</h3>
     <div id="m-body"></div>
     <div class="modal-foot">
-      <button class="ghost" onclick="closeModal()">Cancel</button>
+      <button class="ghost" id="m-cancel" onclick="closeModal()">Cancel</button>
       <button id="m-go">Run</button>
     </div>
   </div>
 </div>
 
 <div id="toasts"></div>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=3"></script>
 </body>
 </html>

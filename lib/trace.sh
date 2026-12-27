@@ -64,54 +64,16 @@ zek_trace_identity_replay() {
 # whether it held one file or twenty-seven. The digests are unchanged, and every entry is still printed
 # relative to its own root, in the same order, with the same [tree] headers for empty roots.
 zek_trace_file_tree() {
-  trace_tree_roots=
   for trace_tree_root in "$@"; do
-    if [ -d "$trace_tree_root" ]; then
-      trace_tree_roots="$trace_tree_roots$trace_tree_root
-"
-    fi
+    [ -d "$trace_tree_root" ] || continue
+    printf '[tree] %s\n' "$trace_tree_root"
+    find "$trace_tree_root" -type f -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null |
+      while IFS= read -r trace_digest_line; do
+        trace_digest=${trace_digest_line%%  *}
+        trace_path=${trace_digest_line#*  }
+        echo "$trace_digest  ${trace_path#"$trace_tree_root"/}"
+      done
   done
-  if [ -z "$trace_tree_roots" ]; then
-    return 0
-  fi
-
-  # The existing roots reach awk through the environment: toybox awk refuses a -v value that contains a
-  # real newline, and a root list has one per root. A digest line is 'hash  path', and the paths arrive
-  # sorted, which is the order the per-root form produced inside each root.
-  find "$@" -type f -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null |
-    ZK_TRACE_ROOTS="$trace_tree_roots" awk '
-      BEGIN {
-        nr = split(ENVIRON["ZK_TRACE_ROOTS"], root, "\n")
-        n = 0
-        for (i = 1; i <= nr; i++) {
-          if (root[i] != "") {
-            n = n + 1
-            order[n] = root[i]
-          }
-        }
-      }
-      {
-        sep = index($0, "  ")
-        if (sep == 0) {
-          next
-        }
-        digest = substr($0, 1, sep - 1)
-        path = substr($0, sep + 2)
-        for (i = 1; i <= n; i++) {
-          prefix = order[i] "/"
-          if (substr(path, 1, length(prefix)) == prefix) {
-            body[i] = body[i] digest "  " substr(path, length(prefix) + 1) "\n"
-            break
-          }
-        }
-      }
-      END {
-        for (i = 1; i <= n; i++) {
-          printf "[tree] %s\n", order[i]
-          printf "%s", body[i]
-        }
-      }
-    '
 }
 
 zek_trace_state() {

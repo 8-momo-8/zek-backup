@@ -73,12 +73,26 @@ object HeadlessMain {
     fun run(args: Array<String>): Int {
         return try {
             Timber.plant(Timber.DebugTree())
+            calmSqliteCompatibilityWalFlags()
             dispatch(args)
             0
         } catch (t: Throwable) {
             System.err.println("error: ${t.message ?: t::class.java.simpleName}")
             t.printStackTrace(System.err)
             1
+        }
+    }
+
+    // SQLiteDatabase consults SQLiteCompatibilityWalFlags on first open, and on
+    // Android 14 that reads Settings.Global through the process Application. A
+    // headless app_process has no registered Application, so ActivityManager
+    // rejects the content-provider lookup with SecurityException. Marking the
+    // flags initialized with an empty value uses the framework's own public
+    // hook and never touches Settings. Builds without this class ignore it.
+    private fun calmSqliteCompatibilityWalFlags() {
+        runCatching {
+            val flagsClass = Class.forName("android.database.sqlite.SQLiteCompatibilityWalFlags")
+            flagsClass.getMethod("init", String::class.java).invoke(null, "")
         }
     }
 
@@ -148,8 +162,9 @@ object HeadlessMain {
         if (parseBool(options["with-keystore"])) {
             val keystoreDatabase = File(options["keystore-db"] ?: "/data/misc/keystore/persistent.sqlite")
             if (keystoreDatabase.isFile) {
-                emitShell("keystore_db", keystoreDatabase.path)
-                emitKeystoreInspectFields(keystoreDatabase, applicationInfo.uid.toLong())
+                runCatching { emitKeystoreInspectFields(keystoreDatabase, applicationInfo.uid.toLong()) }
+                    .onSuccess { emitShell("keystore_db", keystoreDatabase.path) }
+                    .onFailure { emitShell("keystore_error", it.message ?: it::class.java.simpleName) }
             }
         }
     }
@@ -1213,9 +1228,17 @@ object HeadlessMain {
             }.onFailure { failure -> return "extract:${failure.message}" }
         }
 
-        // Load before zstd-jni's own loader runs; "already loaded" just means the class works.
+        // Load before zstd-jni's own loader runs, then tell zstd-jni's Native
+        // helper that the library is already loaded. Without assumeLoaded(),
+        // zstd-jni's static initializer calls System.loadLibrary() which fails
+        // on older Android linkers (Android 8/9) even though the same .so is
+        // already mapped by absolute path.
         return runCatching {
             System.load(target.absolutePath)
+            runCatching {
+                val nativeHelper = Class.forName("com.github.luben.zstd.util.Native")
+                nativeHelper.getMethod("assumeLoaded").invoke(null)
+            }
             "loaded:${target.absolutePath}"
         }.getOrElse { failure -> "load:${failure.message}" }
     }
@@ -1417,7 +1440,7 @@ object HeadlessMain {
             val packed = com.github.luben.zstd.Zstd.compress(sample)
             val unpacked = com.github.luben.zstd.Zstd.decompress(packed, sample.size)
             if (unpacked.contentEquals(sample)) "ok" else "mismatch"
-        }.getOrElse { failure -> "error:${failure.javaClass.simpleName}" })
+        }.getOrElse { failure -> "error:${failure.javaClass.simpleName}:${failure.message}" })
 
         emitShell("keystore_merge", runCatching { selfTestKeystoreMerge() }
             .getOrElse { failure -> "error:${failure.javaClass.simpleName}:${failure.message}" })
@@ -2284,15 +2307,14 @@ object HeadlessMain {
     // The schema-and-entries answer of keystore-inspect, shared with
     // package-info --with-keystore so one engine start can carry both.
     private fun emitKeystoreInspectFields(database: File, uid: Long) {
+        val fields = mutableListOf<Pair<String, String>>()
         val handle = SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READONLY)
         try {
             // Which storage format this database uses: keystore2 (Android 10 and newer, one row per
             // alias) or keystore1 (Android 9 and older, one file per key beside the database). The
             // caller decides from this whether key files or rows are the thing to move.
-            emitShell(
-                "keystore_schema",
-                if (tableColumns(handle, "main", "keyentry").contains("namespace")) "keystore2" else "keystore1",
-            )
+            fields += "keystore_schema" to
+                (if (tableColumns(handle, "main", "keyentry").contains("namespace")) "keystore2" else "keystore1")
             val cursor = runCatching {
                 handle.rawQuery(
                     "select id, domain, namespace, state, alias from keyentry where namespace = ? order by id",
@@ -2302,20 +2324,21 @@ object HeadlessMain {
                 if (failure.message?.contains("no such table") == true) null else throw failure
             }
             if (cursor == null) {
-                emitShell("namespace_count", "0")
+                fields += "namespace_count" to "0"
             } else {
                 cursor.use {
                     var count = 0
                     while (it.moveToNext()) {
                         count += 1
-                        emitShell("entry", "${it.getLong(0)}|${it.getLong(1)}|${it.getLong(2)}|${it.getLong(3)}|${it.getString(4)}")
+                        fields += "entry" to "${it.getLong(0)}|${it.getLong(1)}|${it.getLong(2)}|${it.getLong(3)}|${it.getString(4)}"
                     }
-                    emitShell("namespace_count", count.toString())
+                    fields += "namespace_count" to count.toString()
                 }
             }
         } finally {
             handle.close()
         }
+        fields.forEach { (name, value) -> emitShell(name, value) }
     }
 
     // Play Protect and some vendor layers hold a sideloaded install behind a

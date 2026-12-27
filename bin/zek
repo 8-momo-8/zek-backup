@@ -12,4 +12,7 @@ for zek_lib in core packages metadata keystore archive backup restore special tr
   . "$ZK_LIB_DIR/$zek_lib.sh"
 done
 
+# Per-process caches are private to this run; remove them on every exit path.
+trap 'rm -rf "${ZK_PACKAGE_INFO_CACHE_DIR:-}" "${ZK_KEYSTORE_INSPECT_CACHE_DIR:-}" 2>/dev/null || true' 0
+
 zek_main "$@"

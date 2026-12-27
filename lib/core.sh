@@ -5,7 +5,7 @@
 #
 
 
-ZK_VERSION=0.5.0
+ZK_VERSION=0.5.1
 ZK_BASE_DIR=${ZK_BASE_DIR:-/data/adb/zek}
 ZK_BACKUP_ROOT_DEFAULT=${ZK_BACKUP_ROOT_DEFAULT:-/sdcard/zek}
 # Device-encrypted snapshot root, used when the configured root's storage is
@@ -31,12 +31,12 @@ ZK_PASSWORD_ENV_NAME=${ZK_PASSWORD_ENV_NAME:-}
 # The answer is cached in a file, because callers ask from inside $( ) subshells where a shell
 # variable cannot survive, and asking field by field used to start the engine once per field.
 # Anything that can change the package invalidates the cache.
-ZK_PACKAGE_INFO_CACHE_DIR=${ZK_RUNTIME_ROOT_DEFAULT:-/data/local/tmp}/package-info
+ZK_PACKAGE_INFO_CACHE_DIR=${ZK_RUNTIME_ROOT_DEFAULT:-/data/local/tmp}/package-info/$$
 
 # Every keystore question is answered by the same engine command, and the answer for one database and one
 # UID cannot change during a run unless a merge rewrites rows. Like package-info the answer is cached in a
 # file, because callers ask from inside $( ) subshells where a shell variable cannot survive.
-ZK_KEYSTORE_INSPECT_CACHE_DIR=${ZK_RUNTIME_ROOT_DEFAULT:-/data/local/tmp}/keystore-inspect
+ZK_KEYSTORE_INSPECT_CACHE_DIR=${ZK_RUNTIME_ROOT_DEFAULT:-/data/local/tmp}/keystore-inspect/$$
 
 # ---------------------------------------------------------------------------
 # Special backups: device state that belongs to no single app - SMS/MMS, the
@@ -114,8 +114,13 @@ zek_ensure_dirs() {
   # leaves hundreds of megabytes behind.
   find "$ZK_TMP_ROOT" -mindepth 1 -mtime +0 -exec rm -rf {} + 2>/dev/null || true
   # Every command starts with a fresh view of PackageManager and of the keystore probes.
+  # The directories are per-process ($$) so concurrent zek runs (e.g. WebUI jobs)
+  # never delete each other's cache; stale directories from killed runs are swept
+  # once they are older than a day.
   rm -rf "$ZK_PACKAGE_INFO_CACHE_DIR" 2>/dev/null || true
-  rm -rf "${ZK_KEYSTORE_INSPECT_CACHE_DIR:-/data/local/tmp/keystore-inspect}" 2>/dev/null || true
+  rm -rf "${ZK_KEYSTORE_INSPECT_CACHE_DIR:-}" 2>/dev/null || true
+  find "${ZK_RUNTIME_ROOT_DEFAULT}/package-info" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} + 2>/dev/null || true
+  find "${ZK_RUNTIME_ROOT_DEFAULT}/keystore-inspect" -mindepth 1 -maxdepth 1 -mtime +0 -exec rm -rf {} + 2>/dev/null || true
   if [ -n "$ZK_ROOT_NOTE" ] && [ "$ZK_ROOT_NOTE_SHOWN" != 1 ]; then
     ZK_ROOT_NOTE_SHOWN=1
     zek_ui "note: $ZK_ROOT_NOTE"
@@ -125,7 +130,9 @@ zek_ensure_dirs() {
 # True when snapshots can be written and read under this root right now.
 zek_root_usable() {
   root_probe=$1
-  root_probe_file=$root_probe/.zek-root-probe
+  # Unique probe per process: concurrent zek invocations must not delete each
+  # other's probe file in the same root and falsely report the root as locked.
+  root_probe_file=$root_probe/.zek-root-probe.$$
   mkdir -p "$root_probe" 2>/dev/null || return 1
   if ! (printf 'ok\n' >"$root_probe_file") 2>/dev/null; then
     rm -f "$root_probe_file" 2>/dev/null || true
@@ -199,10 +206,31 @@ zek_now_iso() {
   zek_ub date '+%Y-%m-%dT%H:%M:%S%z'
 }
 
+# Splits one TSV line from the engine into ZK_F1..ZK_F13 while preserving empty
+# columns. Android's `read` with IFS=<tab> collapses adjacent whitespace fields,
+# and old Android releases do not ship awk, so parameter expansion is the only
+# fast portable parser.
+zek_tsv_split13() {
+  ZK_TSV_REST=$1
+  ZK_F1=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F2=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F3=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F4=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F5=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F6=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F7=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F8=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F9=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F10=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F11=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F12=${ZK_TSV_REST%%	*}; ZK_TSV_REST=${ZK_TSV_REST#*	}
+  ZK_F13=$ZK_TSV_REST
+}
+
 zek_validate_snapshot_name() {
   snapshot_name=$1
   case "$snapshot_name" in
-    ''|.|..|*/*)
+    ''|.|..|.*|*/*)
       zek_die "invalid snapshot name '$snapshot_name'"
       ;;
     *[!A-Za-z0-9._-]*)
@@ -376,6 +404,9 @@ zek_latest_snapshot() {
   latest_mtime=
   for candidate in "$package_root"/*; do
     [ -d "$candidate" ] || continue
+    case "${candidate##*/}" in
+      .*|*.zek-damaged) continue ;;
+    esac
     candidate_mtime=$(stat -c %Y "$candidate" 2>/dev/null || printf '0')
     if [ -z "$latest" ] || [ "$candidate_mtime" -gt "$latest_mtime" ]; then
       latest=$candidate

@@ -256,7 +256,7 @@ zek_encrypted_prefs_codec() {
         return 0
         ;;
       decompress)
-        gzip -dc "$prefs_codec_from" >"$prefs_codec_to"
+        gzip -d -c "$prefs_codec_from" >"$prefs_codec_to"
         return 0
         ;;
     esac

@@ -593,7 +593,7 @@ zek_cmd_special_restore() {
       special_ok=0
       special_fail=0
       if [ "${ZK_WIFI_DEBUG:-0}" = 1 ]; then
-        zek_ui "  - debug: fds=$(ls /proc/self/fd 2>/dev/null | wc -l) script_head=$(head -c 60 "$special_extract/wifi/add-network.sh" | od -c | head -n 2 | tr '\n' ' ')"
+        zek_ui "  - debug: fds=$(ls /proc/self/fd 2>/dev/null | wc -l) script_head=$(dd if="$special_extract/wifi/add-network.sh" bs=60 count=1 2>/dev/null | od -c | head -n 2 | tr '\n' ' ')"
       fi
       # The script is read normally and every injected command gets its own
       # /dev/null stdin and stdout: on some builds the binder transaction behind

@@ -6,7 +6,21 @@ engine-source/.gradle/
 engine-source/build/
 engine-source/.kotlin/
 
+# Generated test fixture APK (built by tests/testapp/build.sh)
+tests/testapp/zek-testapp.apk
+tests/testapp/*.idsig
+
 # Editors and operating systems
 .DS_Store
 Thumbs.db
 *.swp
+
+# Local-only device data, caches, logs and test artifacts (never commit/push)
+webui/cache/
+webui/*.log
+webui/__pycache__/
+backups/
+banking-test-apps/
+credentials/
+keys/
+.env

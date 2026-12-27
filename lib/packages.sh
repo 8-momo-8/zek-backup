@@ -129,7 +129,9 @@ zek_list_packages_raw() {
         ;;
     esac
     [ "$include_system" = 1 ] || [ "$is_system" = 0 ] || continue
-    printf '%s\t%s\t%s\n' "$package_name" "$apk_path" "$is_system"
+    # echo is a shell builtin on Android while printf may be /system/bin/printf;
+    # for hundreds of packages, one external printf per line costs seconds.
+    echo "$package_name	$apk_path	$is_system"
   done
 }
 

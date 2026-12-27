@@ -3,21 +3,32 @@
 zek_backup_exclude_args() {
   # Back up the full app tree. Some apps keep critical state in directories
   # that used to be excluded here, such as no_backup or cache. --exclude-cache
-  # drops the two cache directories when the caller asks for it. The patterns
-  # are quoted so that eval hands tar the literal glob instead of the shell
-  # expanding it against the source directory first.
+  # drops the two cache directories when the caller asks for it, and every
+  # --exclude PATTERN adds one more tar directory relative to the data root.
+  # The patterns are quoted so that eval hands tar the literal glob instead of
+  # the shell expanding it against the source directory first.
+  backup_exclude_args_out=
   if [ "${zek_opt_exclude_cache:-0}" = 1 ]; then
-    printf '%s' "--exclude './cache*' --exclude './code_cache*'"
-  else
-    printf '%s' ''
+    backup_exclude_args_out="--exclude './cache*' --exclude './code_cache*'"
   fi
+  for backup_exclude_path in ${zek_opt_exclude_paths:-}; do
+    backup_exclude_path=${backup_exclude_path#./}
+    backup_exclude_args_out="$backup_exclude_args_out --exclude './$backup_exclude_path'"
+  done
+  printf '%s' "$backup_exclude_args_out"
 }
 
 # Prints "name digest" lines for the given files, sorted by name, so two sets of files can be compared
 # directly. sha256sum is called once for the whole batch.
 zek_apk_digest_manifest() {
   printf '%s\0' "$@" | xargs -0 sha256sum 2>/dev/null |
-    awk '{ name = $2; sub(/.*\//, "", name); printf "%s %s\n", name, $1 }' | sort
+    while IFS= read -r digest_line; do
+      digest_hash=${digest_line%% *}
+      digest_path=${digest_line#* }
+      digest_path=${digest_path# }
+      digest_name=${digest_path##*/}
+      printf '%s %s\n' "$digest_name" "$digest_hash"
+    done | sort
 }
 
 # Reinstalling an 80 MB APK costs about 4.5 seconds on a phone, so a snapshot holding exactly the files
@@ -484,7 +495,14 @@ EOF
   fi
 
   # Deduplicate while keeping the order the packages were given in.
-  packages=$(printf '%s\n' $packages | awk 'NF && !seen[$0]++' | tr '\n' ' ')
+  packages_dedup=
+  for backup_pkg_name in $packages; do
+    case " $packages_dedup " in
+      *" $backup_pkg_name "*) ;;
+      *) packages_dedup="$packages_dedup $backup_pkg_name" ;;
+    esac
+  done
+  packages=$packages_dedup
 
   [ -n "$packages" ] || zek_die "backup requires one or more package names, --all, or --file"
 
