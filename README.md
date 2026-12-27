@@ -1,64 +1,40 @@
-# zek
+<p align="center">
+  <img src="docs/assets/banner.png" alt="zek — rooted Android backup and restore" width="100%">
+</p>
 
-Rooted Android backup & restore toolkit — fast CLI + small, simple local WebUI.
+<p align="center">
+  <a href="CHANGELOG.md"><img src="docs/assets/badge-version.png" alt="version 0.5.1" height="24"></a>
+  <a href="docs/testing.md"><img src="docs/assets/badge-android.png" alt="Android 8.0–16" height="24"></a>
+  <a href="webui/README.md"><img src="docs/assets/badge-webui.png" alt="WebUI included" height="24"></a>
+  <a href="INSTALL.md"><img src="docs/assets/badge-root.png" alt="root required" height="24"></a>
+  <a href="LICENSE"><img src="docs/assets/badge-license.png" alt="Apache-2.0" height="24"></a>
+</p>
 
-![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
-![Android 8.0–16](https://img.shields.io/badge/Android-8.0%E2%80%9316-green.svg)
-![Root required](https://img.shields.io/badge/root-required-orange.svg)
-![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-blue.svg)
-![WebUI included](https://img.shields.io/badge/WebUI-included-purple.svg)
-
-`zek` backs up and restores apps on a rooted Android device: base and split APKs, internal data,
-device-protected data, `Android/data`, `Android/obb`, `Android/media` and Android Keystore state.
-The device side is a lightweight root-shell tool — no background service, no extra daemon and no
-third-party binaries on the device. On the host, a **small, simple WebUI** is included: launch one
-command, open the local browser page, and drive the CLI over adb without remembering flags.
-
-- **Root-manager neutral.** Any real `su` root shell works: Magisk, KernelSU or Superuser.
-  BusyBox is not required; system `toybox` is enough.
-- **Complete app snapshots.** APKs, all data buckets, keystore rows/files, encrypted-preference
-  sidecars, permissions, installer attribution and SSAID replay.
-- **Cross-device aware.** Keystore layouts and `EncryptedSharedPreferences` are carried across
-  devices; conservative restore modes are available when an app is bound to specific hardware.
-- **No extra device binaries.** gzip, zstd, AES-256-GCM and keystore SQLite work are handled by the
-  bundled headless engine (`runtime/zek-headless.apk`).
-- **Device-state backups.** `zek special` archives SMS/MMS, call log and Wi-Fi configuration.
-- **Backup-root maintenance.** `outdated`, `housekeeping`, `manifest`, `stats`, `rename` and
-  `selftest` keep large snapshot collections manageable and auditable.
-- **Small, simple WebUI included.** Local Flask SPA with live jobs, resumable logs, PC mirrors
-  and full access to advanced backup/restore/special options — no app to install on the device.
-- **Android 8.0–16 tested.** The 60-check suite passes on emulators from API 26 through API 36 and
-  on real arm64 devices running Android 14 and Android 16.
-- **Stable snapshot format.** Fixed metadata field names, `<timestamp>-user_<id>` directories and
-  `.properties` placement keep snapshots readable across versions.
-
-**Contents:** [Quick start](#quick-start) · [Install](#install) · [Usage](#usage) ·
-[Options](#options) · [WebUI](#webui) · [How it works](#how-it-works) ·
-[Compatibility & testing](#compatibility--testing) · [Privacy & local data](#privacy--local-data) ·
-[Repository layout](#repository-layout) · [Building](#building) · [Tests](#tests) ·
-[Documentation](#documentation) · [License](#license)
-
-## Quick start
-
-Requirements: a rooted Android 8.0+ device (API 26–36) and root shell access. For host installs
-and the WebUI, `adb` is also needed on the host. Full details: [INSTALL.md](INSTALL.md) and
-[DEPENDENCIES.md](DEPENDENCIES.md).
+**Rooted Android backup & restore — fast CLI + small, simple WebUI.**
 
 ```sh
-# On the device, as root
-su 0 ./zek.sh install
-su 0 /data/adb/zek/bin/zek doctor
-su 0 /data/adb/zek/bin/zek selftest
-
-# Or from a host with adb
-./zek.sh install
-adb shell su 0 '/data/adb/zek/bin/zek version'
-
-# Small, simple WebUI (local browser UI on the host)
-./webui/webui.sh                    # open http://127.0.0.1:8765
+su 0 ./zek.sh install          # install on rooted device
+./webui/webui.sh               # open http://127.0.0.1:8765
 ```
 
-Typical CLI backup flow:
+<details>
+<summary><strong>🚀 Quick start &amp; install</strong></summary>
+
+**Requirements:** rooted Android 8.0–16 (API 26–36), root shell (`su`), system `toybox`.
+Host install/WebUI needs `adb`; WebUI needs Python 3 + Flask + Pillow.
+More: [INSTALL.md](INSTALL.md) · [DEPENDENCIES.md](DEPENDENCIES.md)
+
+| Where | Command |
+| --- | --- |
+| On device (root shell) | `su 0 ./zek.sh install` |
+| From host with adb | `./zek.sh install` |
+| Rebuild engine + install | `./zek.sh build-install` |
+| Check install | `adb shell su 0 '/data/adb/zek/bin/zek doctor'` |
+| Engine self-test | `adb shell su 0 '/data/adb/zek/bin/zek selftest'` |
+| Small WebUI (host) | `./webui/webui.sh` → `http://127.0.0.1:8765` |
+
+The CLI installs to `/data/adb/zek/` (fallback `/data/local/tmp/zek/`). Snapshots default to
+`/sdcard/zek`; if that storage is locked, zek falls back to `/data/local/tmp/zek` and says so.
 
 ```sh
 zek backup com.example.app
@@ -67,40 +43,30 @@ zek verify com.example.app
 zek restore com.example.app
 ```
 
-Or do the same from the WebUI: pick a package → **Backup** or **Restore** → choose options or a
-preset → follow the live job log.
+</details>
 
-## Install
+<details>
+<summary><strong>🎯 What zek does</strong></summary>
 
-### On the device
+| | |
+| --- | --- |
+| 📦 **Complete app snapshots** | Base + split APKs, internal data, device-protected data, `Android/data`, `Android/obb`, `Android/media`, Android Keystore, permissions, installer attribution and SSAID replay. |
+| 🔑 **Cross-device restore** | Keystore1/keystore2 migration, `EncryptedSharedPreferences` re-wrapping, `*.zek-foreign-key` preservation, conservative keystore modes and `--skip-path` for device-bound state. |
+| 🧊 **No extra device binaries** | Bundled headless engine handles gzip, zstd, AES-256-GCM and keystore SQLite; no `openssl`, `zstd`, `sqlite3` or BusyBox needed. |
+| 📱 **Device state** | `zek special` backs up SMS/MMS, call log and Wi-Fi networks under `_special/`. |
+| 🧹 **Root maintenance** | `outdated`, `housekeeping`, `manifest`, `stats`, `rename`, `verify`, `selftest`. |
+| 🖥️ **Small, simple WebUI** | Local browser UI over adb: packages, snapshots, PC mirrors, jobs, live logs, special backups and every advanced option. |
+| 🤖 **Root-manager neutral** | Magisk, KernelSU or Superuser; POSIX shell only. |
+| 📱 **Android 8.0–16** | 60-check suite passes on API 26, 28, 29, 30, 31, 33, 35 and 36, plus real arm64 devices. |
 
-From a root shell in the unpacked source directory:
+</details>
 
-```sh
-su 0 ./zek.sh install [TARGET_PATH]
-```
+<details>
+<summary><strong>🖥️ Small, simple WebUI</strong></summary>
 
-The CLI and its 12 shell modules install to `/data/adb/zek/` and the engine payload to
-`/data/adb/zek/.runtime/zek-headless.apk`. If `/data/adb` is unavailable, the installer falls back
-to `/data/local/tmp/zek/bin/zek`. Snapshots default to `/sdcard/zek`.
-
-### From a host with adb
-
-```sh
-./zek.sh install          # install the prebuilt payload
-./zek.sh build-install    # rebuild the engine, then install
-```
-
-Some root shells do not include `/data/adb/zek/bin` in `PATH`; use the absolute path:
-
-```sh
-adb shell su 0 '/data/adb/zek/bin/zek help'
-```
-
-### WebUI (included, small and simple)
-
-The WebUI is part of zek, not a separate app; it runs locally on the host and talks to the device
-over adb.
+<p align="center">
+  <img src="docs/assets/webui-preview.png" alt="zek WebUI preview" width="100%">
+</p>
 
 ```sh
 ./webui/webui.sh                    # http://127.0.0.1:8765
@@ -109,211 +75,143 @@ ADB=/usr/bin/adb ./webui/webui.sh   # custom adb binary
 ZEKWEB_CACHE=/path ./webui/webui.sh # custom host cache directory
 ```
 
-The WebUI requires Python 3 with Flask and Pillow. See [webui/README.md](webui/README.md) for
-pages, advanced option coverage, security notes and the REST API.
+| Page | Highlights |
+| --- | --- |
+| **Dashboard** | Stats, quick doctor/selftest/stats/outdated/housekeeping, recent snapshots and jobs, manifest download. |
+| **Packages** | Icon/label grid, filters, sorting, multi-select bulk backup/restore. |
+| **Snapshots** | Manifest browser with search/state filter; open any row to inspect a package. |
+| **Package drawer** | Device facts, snapshot metadata cards, PC mirror cards, backup/restore/verify/inspect/rename/pull/delete. |
+| **Jobs** | Persisted history, resumable SSE log, cancel, delete, log download. |
+| **Special** | SMS/call log/Wi-Fi backup, counts, restore toggles, verify/delete. |
+| **Tools** | Diagnostics, install/update zek on device, raw zek runner, payload info. |
 
-## Usage
+**Advanced options:** backup/restore/special modals cover the full CLI option set with presets
+(full, APK only, data only, fast zstd + no cache, encrypted, banking-friendly restore). Bulk
+backup/restore applies the same options across selected packages and can push from PC mirrors.
 
-```text
-zek help
-zek version
-zek list [--user N] [--system]
-zek snapshots <package> [--long]
-zek inspect <package> [snapshot]
-zek verify <package> [snapshot]
-zek backup <package>... [options]
-zek restore <package> [snapshot] [options]
-zek delete <package> [snapshot] [--keep N | --all]
-zek rename <package> <old> <new>
-zek special backup|list|restore|verify|delete [options]
-zek outdated [--user N] [--all-installed]
-zek housekeeping [--keep N] [--dry-run] [--clean-damaged]
-zek manifest
-zek stats
-zek doctor
-zek selftest
-zek trace <package> [options]
-```
+**Security & reliability:** passwords go through a private 0600 temp file and `--password-file`,
+never command lines/logs/metadata; server-side input validation returns JSON errors; PC pulls stage
+and atomically replace snapshots; job logs resume from `Last-Event-ID`.
+
+Details, API and security notes: [webui/README.md](webui/README.md)
+
+</details>
+
+<details>
+<summary><strong>🧰 CLI commands</strong></summary>
 
 | Command | What it does |
 | --- | --- |
-| `list` | List installed packages for a user; `--system` includes system apps. |
-| `snapshots` | List a package's snapshots newest first; `--long` adds a TSV table (date, version, size, compression, cipher, parts, state). |
-| `inspect` | Show snapshot metadata and archive file listing. |
-| `verify` | Decode every archive through the engine, check APK validity and compare APK SDK/ABI requirements with the device. |
-| `backup` | Snapshot one or more packages, or every package with `--all`. |
-| `restore` | Install the APK, restore data buckets, repair ownership/SELinux, permissions, identity state and keystore. |
-| `delete` | Delete one snapshot, keep the newest N, or delete all snapshots of a package. |
-| `rename` | Atomically rename a snapshot directory and its metadata file. |
-| `special` | Back up, verify, restore or delete SMS/MMS, call-log and Wi-Fi device state under `_special/`. |
-| `outdated` | Compare each package's newest snapshot with the installed version; exits 1 when anything is outdated. `--all-installed` also reports never-backed-up packages. |
-| `housekeeping` | Inventory the whole root, apply a retention limit and set damaged snapshots aside as `*.zek-damaged`. |
-| `manifest` | Emit every snapshot's metadata as one TSV stream (audit record). |
-| `stats` | Summarize the backup root: package roots, snapshots, damaged/encrypted counts, bytes, largest snapshot, latest backup. |
-| `doctor` | One-pass environment check: root, engine, crypto, zstd, keystore, tools, backup root, SDK/ABI and special sources. |
-| `selftest` | Run engine AES-GCM, zstd and keystore-merge round trips; prints `RESULT: ok` on the current ROM. |
-| `trace` | Write a forensic record of what a backup/restore saw. |
-
-Options are validated per command: giving a backup-only option to `restore`, or an unknown command,
-fails instead of being silently ignored.
-
-## Options
-
-### Common options
-
-| Option | Meaning |
-| --- | --- |
-| `--root DIR` | Backup root, default `/sdcard/zek`. If that storage is locked after boot, zek falls back to device-encrypted `/data/local/tmp/zek` and reports it; restore prefers whichever root holds the snapshots. |
-| `--user N` | Android user/profile id, default `0`. |
-| `--password-file FILE` | Read the encryption password from a file. |
-| `--password-env NAME` | Read the encryption password from an environment variable. |
-| `--trace-state`, `--no-trace-state` | Write or skip the forensic trace for a backup/restore. |
-
-Passwords can also be supplied through `ZK_PASSWORD`; legacy `ZEK_UI_PASSWORD` is accepted as a
-fallback. APK files are never encrypted by `--encrypt`; data archives use AES-256-GCM.
-
-### Backup options
-
-| Option | Meaning |
-| --- | --- |
-| `--all`, `--system` | Back up every visible package, optionally including system apps. |
-| `--file LIST` | Read additional package names from a file, one per line; blank lines and `#` comments are ignored. |
-| `--all-users` | Back up across every Android user: with `--all`, each user's package list; otherwise the named packages for every user that has them. |
-| `--snapshot-name NAME` | Manually name the snapshot directory (single-package backups). |
-| `--compression gz\|zst\|none` | Archive compression, default `gz`. |
-| `--level N` | Compression level: `1..9` for gz, `1..22` for zstd. |
-| `--encrypt none\|password` | Encrypt data archives with AES-256-GCM, default `none`. |
-| `--exclude-cache` | Skip the app's `cache` and `code_cache` directories. |
-| `--exclude PATH` | Skip one more path relative to the app data root; repeatable, shell globs allowed (for example `files/big.bin` or `files/cache*`). |
-| `--apk-only` | Back up only APKs; skip app data, OBB, media and other app files. |
-| `--no-apk` | Skip APKs and split APKs. |
-| `--no-data`, `--no-device-protected`, `--no-external`, `--no-obb`, `--no-media` | Skip one data bucket. |
-| `--keystore`, `--no-keystore` | Include (default) or skip `/data/misc/keystore` data. |
-| `--package-data-states` | Add an optional package-data-states note with package identity and selected parts. |
-| `--force` | Replace an existing snapshot directory when names collide. |
-
-### Restore options
-
-| Option | Meaning |
-| --- | --- |
-| `--snapshot-name NAME` | Restore a specific snapshot directory (also accepted as positional `[snapshot]`). |
-| `--apk-only`, `--data-only` | Restore only APKs, or only app data without reinstalling APKs. |
-| `--apk-snapshot NAME`, `--data-snapshot NAME` | Take APKs and data from different snapshots. |
-| `--apk-dir DIR` | Restore APKs from a local device directory instead of a snapshot. |
-| `--no-apk`, `--no-data` | Skip APK install or data restore. |
-| `--no-device-protected`, `--no-external`, `--no-obb`, `--no-media` | Skip a data bucket during restore. |
-| `--keystore` | Include the snapshot's keystore (default); keys are imported even onto another device. |
-| `--keystore-force` | Explicitly import foreign-time keystore rows/files; cancels conservative modes. |
-| `--keystore-if-uid-match` | Conservative: restore keystore only when the snapshot UID still matches the installed app UID. |
-| `--keystore-if-same-instance` | Conservative: import keystore only when this device's key hardware sealed it. |
-| `--no-keystore` | Skip keystore restore. |
-| `--keep-encrypted-prefs` | Leave keystore-encrypted preference files untouched instead of re-wrapping or setting them aside. |
-| `--skip-path PATH` | After restore, rename matching paths to `*.zek-skipped` (repeatable, shell globs); useful for device-bound app state. |
-| `--allow-downgrade` | Allow installing a lower `versionCode` over the current one. |
-| `--no-permissions` | Do not re-grant captured runtime permissions. |
-| `--restore-ssaid`, `--restore-uid` | Best-effort SSAID/Android ID replay, and force UID-sensitive replay with keystore namespace remap when UID changed. |
-| `--spoof-playstore` | Best-effort installer attribution to `com.android.vending`. |
-| `--compat-datastore-snapshot NAME` | Replay the `files/datastore` subtree from another snapshot after restore. |
-
-### Special backups
-
-| Command | Meaning |
-| --- | --- |
-| `zek special backup [--what sms,calllogs,wifi\|all] [--snapshot-name NAME] [--user N] [--compression gz\|zst\|none] [--encrypt none\|password] [--force]` | Checkpoint and archive SMS/MMS database, call-log database and Wi-Fi networks under `<backup root>/_special`. |
-| `zek special list` | List special snapshots with recorded counts. |
-| `zek special restore [snapshot] [--no-sms] [--no-calllogs] [--no-wifi] [--user N] [--password-file FILE] [--password-env NAME]` | Copy databases back, re-inject Wi-Fi networks with `cmd wifi`, and read databases back to verify. |
-| `zek special verify [snapshot]` | Decode archives, open databases and re-parse Wi-Fi configuration. |
-| `zek special delete <snapshot> \| --keep N \| --all` | Remove one, keep the newest N, or remove all special snapshots. |
-
-### Maintenance and reports
-
-| Command | Meaning |
-| --- | --- |
-| `zek verify <package> [snapshot]` | Decode every archive, check gzip/zstd streams, AES-GCM tags and tar headers; verify APK zips and compare min/target SDK and ABIs with the device. |
-| `zek snapshots <package> --long` | TSV table of date, version, size, compression, cipher, parts and state, newest first. |
-| `zek rename <package> <old> <new>` | Rename snapshot directory and metadata file. |
-| `zek outdated [--user N] [--all-installed]` | Compare newest snapshots with installed versions; exits 1 if anything is outdated. |
-| `zek housekeeping [--keep N] [--dry-run] [--clean-damaged]` | Inventory, retention planning across all packages, and damaged-snapshot cleanup (`*.zek-damaged`, never deleted). |
+| `zek list [--user N] [--system]` | List packages. |
+| `zek snapshots <package> [--long]` | Snapshots newest first; `--long` adds TSV metadata. |
+| `zek inspect <package> [snapshot]` | Metadata and archive listing. |
+| `zek verify <package> [snapshot]` | Decode archives, check APK zips and SDK/ABI compatibility. |
+| `zek backup <package>... [options]` | Create snapshots; `--all` backs up every visible package. |
+| `zek restore <package> [snapshot] [options]` | Install APK, restore data buckets, permissions, identity and keystore. |
+| `zek delete <package> [snapshot] [--keep N \| --all]` | Remove snapshots. |
+| `zek rename <package> <old> <new>` | Atomically rename snapshot + metadata. |
+| `zek special backup\|list\|restore\|verify\|delete` | SMS/MMS, call log and Wi-Fi device state. |
+| `zek outdated [--all-installed]` | Compare newest snapshots with installed versions; exits 1 when outdated. |
+| `zek housekeeping [--keep N] [--dry-run] [--clean-damaged]` | Inventory, retention and damaged-snapshot quarantine. |
 | `zek manifest` | Every snapshot's metadata as one TSV stream. |
-| `zek stats` | Root summary: packages, snapshots, damaged/encrypted counts, bytes, largest snapshot, latest backup. |
-| `zek doctor` | Check root, engine, crypto, zstd, keystore merge, tools, backup root, device SDK/ABI, keystore service and special sources. |
-| `zek selftest` | Engine AES-GCM, zstd and keystore-merge self-tests; `RESULT: ok` means this ROM/framework passed. |
+| `zek stats` | Backup-root summary. |
+| `zek doctor` / `zek selftest` | Environment check / engine crypto-zstd-keystore self-test. |
+| `zek trace <package> [options]` | Forensic trace of a run. |
 
-## WebUI
+Options are validated per command: an option given to the wrong command fails instead of being
+ignored.
 
-The bundled Flask WebUI v3 drives the installed CLI over adb; nothing extra runs on the device.
+</details>
 
-| Page | Highlights |
+<details>
+<summary><strong>⚙️ Options reference</strong></summary>
+
+<details>
+<summary><b>Common</b></summary>
+
+| Option | Meaning |
 | --- | --- |
-| Dashboard | Stat cards (apps, snapshots, size, jobs, zek version), quick doctor/selftest/stats/outdated/housekeeping, recent snapshots and jobs, manifest download. |
-| Packages | Icon/label grid, filter chips, sorting, multi-select bulk backup/restore. |
-| Snapshots | Manifest-based browser with search/state filter and manifest TSV download; click a row to open its package drawer. |
-| Package drawer | Device facts, device snapshots with metadata cards, PC mirror cards, backup (+ mirror to PC), pull all to PC, per-snapshot inspect/verify/rename/pull/restore/delete, PC restore/push/delete. |
-| Jobs | Persisted history, live resumable SSE logs, cancel queued/running jobs, delete finished jobs, download logs. |
-| Special | SMS/call-log/Wi-Fi backups, encryption/compression options, snapshot list with counts, restore toggles, verify and targeted delete. |
-| Tools | Doctor, selftest, stats, manifest, outdated, housekeeping, Install/update zek on device, raw zek command runner (sync or background job with optional password), About/payload info. |
+| `--root DIR` | Backup root (default `/sdcard/zek`); falls back to `/data/local/tmp/zek` if locked. |
+| `--user N` | Android user/profile id, default `0`. |
+| `--password-file FILE` / `--password-env NAME` | Encryption password source (`ZK_PASSWORD` and legacy `ZEK_UI_PASSWORD` also work). |
+| `--trace-state` / `--no-trace-state` | Write or skip forensic trace. |
 
-**Advanced options.** The backup/restore/special modals expose the same option set as the CLI
-with presets (full, APK only, data only, fast zstd + no cache, encrypted, and banking-friendly
-restore defaults). Bulk backup/restore applies the same options across selected packages and can
-push from the PC mirror.
+</details>
 
-**Security and reliability.** Passwords are written to a private 0600 host file, copied to a
-private device temp directory and passed with `--password-file`; they never appear in command
-lines, logs or job metadata, and are cleaned on completion, cancellation or startup. All API
-inputs are validated server-side and return JSON errors. Dashboard/package reads use bounded
-parallelism; package details load on demand. PC pulls stage and atomically replace snapshots;
-pushes clean stale remote metadata first. Job logs stream with SSE event IDs and resume from
-`Last-Event-ID`.
+<details>
+<summary><b>Backup</b></summary>
 
-## How it works
+| Option | Meaning |
+| --- | --- |
+| `--all`, `--system`, `--file LIST`, `--all-users` | Batch selection: all packages, include system apps, package list file, every Android user. |
+| `--snapshot-name NAME` | Manual snapshot directory name. |
+| `--compression gz\|zst\|none`, `--level N` | Compression and level (`1..9` gz, `1..22` zstd). |
+| `--encrypt none\|password` | AES-256-GCM for data archives (APKs stay raw). |
+| `--exclude-cache`, `--exclude PATH` | Drop cache/code_cache or a relative path/glob (repeatable). |
+| `--apk-only`, `--no-apk` | Only APKs, or skip APKs. |
+| `--no-data`, `--no-device-protected`, `--no-external`, `--no-obb`, `--no-media` | Skip a bucket. |
+| `--keystore`, `--no-keystore` | Include (default) or skip keystore data. |
+| `--package-data-states`, `--force` | Package-state note, overwrite existing snapshot. |
 
-- **Engine** (`runtime/zek-headless.apk`): a Kotlin/Android payload started through `app_process`
-  that owns Android-framework and codec work: `PackageManager` facts, snapshot naming and metadata,
-  APK installation through `PackageInstaller`, gzip/zstd compression, AES-256-GCM encryption and
-  the keystore SQLite database.
-- **Shell CLI** (`bin/zek` + `lib/*.sh`): POSIX shell modules that tar files, stage restores,
-  repair ownership and SELinux labels with `restorecon`, re-grant/verify permissions, replay
-  identity state and orchestrate the engine.
+</details>
 
-Restore order is fixed: read metadata, install base/split APKs first (so `PackageManager` assigns
-the UID), restore data into a staging directory inside the target (so the final move is a rename
-within one SELinux label and filesystem), repair ownership/labels, re-grant and verify runtime
-permissions, then merge keystore rows and restart the keystore service. Failed extraction cleans
-its staging directory and leaves the app's previous data intact. Details:
-[docs/architecture.md](docs/architecture.md).
+<details>
+<summary><b>Restore</b></summary>
 
-### Keystore and cross-device restore
+| Option | Meaning |
+| --- | --- |
+| `--snapshot-name NAME`, `--apk-snapshot`, `--data-snapshot`, `--apk-dir DIR` | Choose snapshot(s) or local APK directory. |
+| `--apk-only`, `--data-only`, `--no-apk`, `--no-data` | Restore only one side or skip a side. |
+| `--no-device-protected`, `--no-external`, `--no-obb`, `--no-media` | Skip a bucket. |
+| `--keystore`, `--keystore-force`, `--no-keystore` | Keystore restore mode. |
+| `--keystore-if-uid-match`, `--keystore-if-same-instance` | Conservative keystore imports. |
+| `--keep-encrypted-prefs` | Leave encrypted prefs untouched (no re-wrap). |
+| `--skip-path PATH` | Rename matching restored paths to `*.zek-skipped` (repeatable, globs). |
+| `--allow-downgrade`, `--no-permissions` | Allow lower versionCode; skip permission grants. |
+| `--restore-ssaid`, `--restore-uid`, `--spoof-playstore` | Best-effort identity/installer replay. |
+| `--compat-datastore-snapshot NAME` | Replay `files/datastore` from another snapshot. |
 
-State an app binds to its hardware does not travel: keys in a TEE or StrongBox, Play Integrity
-verdicts and biometric enrolment. `zek` still migrates keystore rows/files, compares device
-identity by `sha256(android_id)`, and re-wraps `EncryptedSharedPreferences` under a key the target
-device can use so apps open on their sign-in screen instead of crashing on an unreadable value.
-Nothing is silently deleted: files no imported key can reach are set aside as `*.zek-foreign-key`,
-and `--skip-path` handles state an app binds to the source device itself. Rules and the two
-keystore layouts: [docs/keystore.md](docs/keystore.md).
+</details>
 
-### Banking apps and server-side limits
+<details>
+<summary><b>Special &amp; maintenance</b></summary>
 
-Snapshots preserve base/split APKs, credential- and device-protected data, external/OBB/media
-buckets, both keystore layouts, encrypted-preference re-wrapping, runtime permissions, installer
-attribution and SSAID replay. Banking apps still enforce their own server-side policy: device
-registration limits, Play Integrity/attestation verdicts, root detection and hardware-backed key
-attestation cannot be recreated by copying local data. A restored banking app may stop at its
-sign-in screen or require a new device enrolment; use restore presets and options
-(`--keystore-if-uid-match`, `--keystore-if-same-instance`, `--keep-encrypted-prefs`, `--skip-path`)
-to match what the app expects, and treat restore as data/APK migration rather than a way around
-server-side policy.
+| Command / option | Meaning |
+| --- | --- |
+| `special backup [--what sms,calllogs,wifi\|all] [--snapshot-name] [--compression] [--encrypt] [--force]` | Archive selected device state under `_special/`. |
+| `special restore [snapshot] [--no-sms] [--no-calllogs] [--no-wifi] [--user N]` | Copy databases back, inject Wi-Fi and verify readback. |
+| `special verify [snapshot]` / `special delete <snapshot> \| --keep N \| --all` | Verify or remove special snapshots. |
+| `outdated [--user N] [--all-installed]` | Version drift report; `--all-installed` adds never-backed-up packages. |
+| `housekeeping [--keep N] [--dry-run] [--clean-damaged]` | Retention and damaged snapshot quarantine (`*.zek-damaged`). |
+| `snapshots --long`, `rename`, `manifest`, `stats`, `doctor`, `selftest` | Listing, maintenance and diagnostics. |
 
-## Compatibility & testing
+</details>
 
-Current release: **0.5.1**. Supported Android range: **8.0–16 (API 26–36)**. The suite covers
-backup/restore/verify/inspect, every compression and encryption combination, wrong-password
-rejection, uninstall-then-restore across a UID change, ownership and SELinux repair, keystore merge
-and re-wrap in both layouts, `--exclude`/`--skip-path`, special backups, rename/stats/housekeeping/
-outdated, locked-root fallback and concurrent runs.
+</details>
 
-`tests/run-tests.sh` result: **60/60** checks on every target below.
+<details>
+<summary><strong>🔐 Keystore &amp; banking apps</strong></summary>
+
+- Both keystore layouts travel: keystore1 files and keystore2 SQLite rows, with namespace remap
+  across UID changes and `EncryptedSharedPreferences` re-wrapping.
+- Files no imported key can reach are kept as `*.zek-foreign-key`; `--skip-path` sets aside
+  device-bound state as `*.zek-skipped`.
+- Restore options: `--keystore-if-uid-match`, `--keystore-if-same-instance`,
+  `--keep-encrypted-prefs`, `--skip-path`.
+- **Server-side limits remain:** banking apps can still enforce device registration limits,
+  Play Integrity/attestation, root detection and hardware-backed key attestation. Restore is
+  data/APK migration, not a bypass.
+- Tested: five real banking apps passed APK-only and full backup, `inspect` and `verify` in a
+  scratch root (backup/verify only, never a live restore).
+
+Details: [docs/keystore.md](docs/keystore.md)
+
+</details>
+
+<details>
+<summary><strong>📱 Compatibility &amp; testing</strong></summary>
+
+Current release: **0.5.1** · Android **8.0–16 (API 26–36)** · `tests/run-tests.sh`: **60/60**
 
 | Android | API | Target | Result |
 | --- | --- | --- | --- |
@@ -325,139 +223,126 @@ outdated, locked-root fallback and concurrent runs.
 | 13 | 33 | AOSP x86_64 emulator (KVM) | 60/60 |
 | 14 | 34 | Rooted arm64-v8a tablet | 60/60 |
 | 15 | 35 | AOSP x86_64 emulator (KVM) | 60/60 |
-| 16 | 36 | AOSP x86_64 emulator (KVM) and rooted arm64-v8a phone | 60/60 |
+| 16 | 36 | AOSP x86_64 emulator (KVM) + rooted arm64-v8a phone | 60/60 |
 
-Additional coverage:
+- **WebUI v3:** 39/39 browser checks (views, modals/presets, special lifecycle, jobs
+  cancel/delete/log, SSE replay/resume, mobile layout, zero JS errors).
+- **Banking apps:** five real apps (min SDK 27–32, target 36; four arm64-only, one multi-ABI)
+  passed APK-only + full backup, `inspect` and `verify` in a scratch root.
+- **Compatibility work in 0.5.1:** no `awk` requirement, `gzip -d -c`, `dd` magic checks,
+  zstd-jni `assumeLoaded` for Android 8/9, and inside-target restore staging for Android 10
+  SELinux.
 
-- **Earlier cross-device work:** Android 11, 12, 13, 15 and 16 containers (x86_64 and arm64,
-  including ABI-translated) and the same snapshot restored onto a second device with a banking app
-  carrying keystore-bound login state.
-- **Banking-app backups:** five real banking apps (min SDK 27–32, target 36; four arm64-only, one
-  multi-ABI) passed APK-only and full backup, `inspect` and `verify` in a scratch root on the
-  Android 16 phone; only backup/verify were run, never a live restore.
-- **WebUI v3:** browser smoke test passes **39/39** checks (views, modals/presets, special
-  backup/verify/delete, jobs cancel/delete/log, SSE replay and resume, mobile layout, zero JS
-  errors).
+Full matrix and notes: [docs/testing.md](docs/testing.md)
 
-Android-specific compatibility fixes included in 0.5.1: no `awk` dependency (Android 8), `gzip -d
--c` and `dd` instead of `gzip -dc`/`head -c`, zstd-jni `Native.assumeLoaded()` for old linkers, and
-inside-target restore staging for Android 10 SELinux. See [docs/testing.md](docs/testing.md) for
-the full matrix, banking-app notes and failure-handling details.
+</details>
 
-### Performance
+<details>
+<summary><strong>🏗️ How it works</strong></summary>
 
-A run is dominated by engine process starts, not data volume. The engine batches `package-info` +
-keystore facts, unwraps/rewraps encrypted prefs in one call, and streams system-tool `tar`/`gzip`/
-`zstd` when encryption is off. Buckets are archived and extracted concurrently, and restore skips
-APK reinstall when files are byte-identical.
-
-Measured on Android 16: a 105 MB APK banking-app backup (all data buckets + keystore) takes
-**7.7 s**, restore over an existing install **10.1 s**, and a small-app backup **5.8 s**. On an
-Android 13 container the same class of app backs up in **3.0–3.4 s** and restores in **2.6 s**.
-Full measurement log and rejected optimization: [docs/speed.md](docs/speed.md).
-
-## Privacy & local data
-
-Device backups and personal metadata stay local and are never part of the repository or release
-archive:
-
-- Snapshots live on the device backup root (default `/sdcard/zek`). PC mirrors, pulled APKs,
-  icons/labels, job history/logs and temporary secrets live under `webui/cache/` on the host.
-- `.gitignore` excludes `webui/cache/`, `webui/*.log`, `__pycache__/`, the generated test APK, and
-  local backup/test directories, `credentials/`, `keys/` and `.env` paths. `zek.sh zip` also
-  excludes these local artifacts.
-- Do not commit device snapshots, app data, account JSON, passwords, tokens or device identifiers.
-  Keep credentials outside the repository and never paste them into issues or logs.
-
-## Repository layout
-
-```text
-zek/
-  bin/zek                CLI entry point; resolves lib/ next to itself and dispatches
-  lib/                   POSIX shell modules, one per job:
-    core.sh              globals, root resolution, engine launch, temp and snapshot plumbing
-    packages.sh          PackageManager facts, data paths, permissions, device facts
-    metadata.sh          snapshot notes: identity, device identity, licence and session hints
-    keystore.sh          keystore database work and EncryptedSharedPreferences sidecars
-    archive.sh           compression, encryption, tar creation/extraction, APK compatibility
-    backup.sh            one-package backup, batch and all-users backups, APK installs
-    restore.sh           restore tree, ownership and SELinux repair, permissions, identity replay
-    special.sh           special backups: SMS, call log and Wi-Fi device state
-    trace.sh             forensic trace of what a run saw
-    maintenance.sh       snapshots, inspect, delete and verify of snapshots
-    reports.sh           outdated, housekeeping, manifest, doctor and selftest support
-    cli.sh               option parser, help text and command dispatch
-  tests/run-tests.sh     on-device 60-check end-to-end suite
-  tests/flag-matrix.sh   flag-combination matrix (every flag, once each)
-  tests/emulator-matrix.sh  host matrix: boots AOSP API 26-36 images and runs the suite
-  tests/testapp/         pure-Java fixture APK builder used by the emulator matrix
-  webui/                 bundled Flask WebUI v3: app.py, SPA static/, templates/, README.md
-  zek.sh                 device/host helper: build, install, build-install, zip
-  runtime/               built engine payload (tracked so the package works without a build)
-  engine-source/         Kotlin/Android source for the headless engine
-  docs/                  architecture, keystore rules, testing guide, measured speed log
-  INSTALL.md             install, first backup, moving between devices
-  DEPENDENCIES.md        device and host requirements
-  CONTRIBUTING.md        build, test and style rules
-  CHANGELOG.md           release notes
-  LICENSE                Apache-2.0
-  NOTICE                 third-party library attributions
+```mermaid
+flowchart LR
+  UI["Small WebUI<br/>host browser"] --> ADB["adb"]
+  ADB --> CLI["zek CLI<br/>bin/zek + lib/*.sh"]
+  CLI --> ENG["Headless engine<br/>zek-headless.apk"]
+  CLI --> SNAP["Snapshots<br/>/sdcard/zek"]
+  ENG --> AND["Android APIs<br/>PackageManager · Keystore"]
+  ENG --> CODEC["gzip · zstd · AES-256-GCM"]
+  CLI --> DEV["App APKs + data buckets"]
 ```
 
-## Building
+- **Shell CLI** orchestrates tar/extract, restore staging, ownership/SELinux repair,
+  permissions, identity replay and diagnostics.
+- **Headless engine** (Kotlin, started via `app_process`) owns PackageManager/Keystore facts,
+  snapshot metadata, APK installation, codecs and encryption.
+- **Restore order:** read metadata → install APKs → stage/extract data inside target → repair
+  ownership/SELinux → permissions → keystore merge. Failed extraction leaves old data intact.
+- **Snapshot format:** stable JSON metadata, `<timestamp>-user_<id>` directories and
+  `.properties` files remain readable across versions.
+
+Architecture details: [docs/architecture.md](docs/architecture.md)
+
+</details>
+
+<details>
+<summary><strong>⚡ Performance</strong></summary>
+
+| Workload | Time |
+| --- | --- |
+| 105 MB APK banking-app backup (all data + keystore), Android 16 | **7.7 s** |
+| Restore over existing install, Android 16 | **10.1 s** |
+| Small-app backup, Android 16 | **5.8 s** |
+| Same class of app backup / restore, Android 13 container | **3.0–3.4 s / 2.6 s** |
+
+Engine calls are batched, system `tar`/`gzip`/`zstd` move bytes, buckets run concurrently, and
+restore skips APK reinstall when files are byte-identical. Full log:
+[docs/speed.md](docs/speed.md)
+
+</details>
+
+<details>
+<summary><strong>🧪 Build, test &amp; repo layout</strong></summary>
 
 ```sh
-cd engine-source
-./build-runtime.sh          # rebuilds runtime/zek-headless.apk (needs Android SDK + JDK 17)
-cd ..
-./zek.sh zip                # distributable archive at ../zek-root.zip
-```
+cd engine-source && ./build-runtime.sh    # rebuild runtime/zek-headless.apk (SDK + JDK 17)
+cd .. && ./zek.sh zip                     # distributable archive at ../zek-root.zip
 
-`./zek.sh build` and `./zek.sh build-install` wrap the same engine build and device installation.
-The engine payload is tracked in `runtime/` so end users can install without a build toolchain.
-
-## Tests
-
-```sh
-# On-device 60-check suite (against the installed CLI)
+# On-device 60-check suite
 adb shell 'mkdir -p /data/local/tmp/zek-src/tests'
 adb push tests/run-tests.sh /data/local/tmp/zek-src/tests/run-tests.sh
-adb shell 'chmod 755 /data/local/tmp/zek-src/tests/run-tests.sh'
 adb shell 'su 0 sh /data/local/tmp/zek-src/tests/run-tests.sh com.example.app'
 
-# Every-flag matrix (choose an installed app with real data)
+# Every-flag matrix (set ZK_BIG_APP to an installed app with real data)
 adb shell 'su 0 ZK_BIG_APP=com.example.app sh /data/local/tmp/zek-src/tests/flag-matrix.sh'
 
-# Host cross-version matrix: boots AOSP x86_64 images (API 26/28/29/30/31/33/35/36) under KVM
+# Host Android 8–16 emulator matrix (API 26/28/29/30/31/33/35/36)
 tests/emulator-matrix.sh
-ZK_EMU_APIS="26 36" ZK_EMU_PORT=5556 tests/emulator-matrix.sh
-
-# Rebuild the universal fixture APK used by the emulator matrix
-tests/testapp/build.sh
 ```
 
-`tests/run-tests.sh` takes the package to exercise as its first argument (default
-`com.laert.rootchecker`), wipes `ZK_TEST_ROOT` (`/data/local/tmp/zek-tests`) and seeds a
-`com.zek.seed` directory so cross-root fallback checks stay deterministic. See
-[docs/testing.md](docs/testing.md) for suite coverage, environment overrides, adding checks and
-the host-side syntax lint.
+<details>
+<summary><b>Repository layout</b></summary>
 
-## Documentation
+```text
+bin/zek                CLI entry point
+lib/                   12 POSIX shell modules (backup, restore, special, reports, ...)
+runtime/               built headless engine payload (tracked)
+engine-source/         Kotlin/Android engine source
+webui/                 Flask WebUI v3: app.py, SPA static/, templates/, README.md
+tests/                 60-check suite, flag matrix, emulator matrix, fixture app builder
+docs/                  architecture, keystore, testing, speed + README images
+zek.sh                 build / install / build-install / zip helper
+INSTALL.md · DEPENDENCIES.md · CONTRIBUTING.md · CHANGELOG.md · LICENSE · NOTICE
+```
 
-- [INSTALL.md](INSTALL.md) — device/host installation, first backup, moving devices
-- [DEPENDENCIES.md](DEPENDENCIES.md) — device and host requirements
-- [CONTRIBUTING.md](CONTRIBUTING.md) — build/test workflow and code style
-- [docs/architecture.md](docs/architecture.md) — engine/shell split, snapshot layout, restore order
-- [docs/keystore.md](docs/keystore.md) — keystore1/keystore2 rules and cross-device behavior
-- [docs/testing.md](docs/testing.md) — 60-check suite, Android 8–16 matrix, banking notes, lint
-- [docs/speed.md](docs/speed.md) — performance model, measurements, rejected optimization
-- [webui/README.md](webui/README.md) — WebUI pages, advanced options, security and REST API
-- [CHANGELOG.md](CHANGELOG.md) — release notes (current: 0.5.1)
+</details>
 
-## License
+</details>
 
-Apache License 2.0 — see [LICENSE](LICENSE). Every source file in the package is original work;
-[NOTICE](NOTICE) records the third-party library attributions. The snapshot metadata layout is a
-stable data contract: field names, `<timestamp>-user_<id>` directory naming and `.properties`
-placement remain readable across versions. See [CONTRIBUTING.md](CONTRIBUTING.md) for build and
-test rules.
+<details>
+<summary><strong>🛡️ Privacy &amp; local data</strong></summary>
+
+- Device snapshots stay on the device; PC mirrors, pulled APKs, labels/icons, job history/logs
+  and temporary secrets stay under `webui/cache/` on the host.
+- `.gitignore` excludes `webui/cache/`, `webui/*.log`, `__pycache__/`, generated test APK/idsig,
+  and local backup/credential directories; `zek.sh zip` excludes them from release archives too.
+- Never commit device snapshots, app data, account JSON, passwords, tokens or device identifiers.
+
+</details>
+
+<details>
+<summary><strong>📚 Docs &amp; license</strong></summary>
+
+- [INSTALL.md](INSTALL.md) — device/host install, first backup, moving devices
+- [DEPENDENCIES.md](DEPENDENCIES.md) — requirements
+- [CONTRIBUTING.md](CONTRIBUTING.md) — build/test/style rules
+- [docs/architecture.md](docs/architecture.md) · [docs/keystore.md](docs/keystore.md) ·
+  [docs/testing.md](docs/testing.md) · [docs/speed.md](docs/speed.md)
+- [webui/README.md](webui/README.md) — WebUI pages, options, security, REST API
+- [CHANGELOG.md](CHANGELOG.md) — release notes (current: **0.5.1**)
+
+**License:** Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Every source file is
+original work; the snapshot metadata layout is a stable data contract across versions.
+
+</details>
+
+<p align="center"><sub>zek 0.5.1 · rooted Android backup &amp; restore · CLI + small, simple WebUI</sub></p>
