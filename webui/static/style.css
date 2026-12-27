@@ -24,6 +24,7 @@ body{background:linear-gradient(180deg,#040914,#07111f 45%,#08121e);color:var(--
 #nav a:hover{background:rgba(255,255,255,.05);color:var(--text)}
 #nav a.on{background:linear-gradient(90deg,rgba(34,211,238,.18),rgba(129,140,248,.12));color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
 .badge{background:rgba(34,211,238,.2);color:var(--acc);border-radius:20px;padding:0 7px;font-size:11px;margin-left:6px}
+.badge:empty{display:none}
 .side-foot{margin-top:auto}
 .side-foot label{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:1px}
 .side-foot select{width:100%;margin:4px 0}
